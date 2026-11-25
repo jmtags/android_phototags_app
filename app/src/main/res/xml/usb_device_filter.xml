@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Canon vendor ID is 0x04A9 / 1193. We identify the exact G1010 product ID at runtime. -->
+    <usb-device vendor-id="1193" />
+    <!-- Epson vendor ID is 0x04B8 / 1208. Exact supported Epson model selection is handled at runtime. -->
+    <usb-device vendor-id="1208" />
+    <!-- Generic USB Video Class camera. Exact webcam selection is handled at runtime. -->
+    <usb-device class="14" />
+</resources>

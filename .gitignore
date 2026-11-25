@@ -1,0 +1,58 @@
+# Local Android/Gradle state
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+**/build/
+.cxx/
+.externalNativeBuild/
+
+# Credentials and signing material
+.env
+.env.*
+!.env.example
+*.jks
+*.keystore
+key.properties
+keystore.properties
+*.pem
+*.key
+
+# Generated packages, diagnostics, and root-level experiments
+/*.apk
+/*.aab
+/*.log
+/*.err
+/*.prn
+/*.bin
+/*.png
+/*.jpg
+/*.jpeg
+/*.webp
+/*.gif
+/*.json
+/*.txt
+/*.zip
+/*.pdf
+
+# Local verification reports
+/docs/apk-install-fix-*.json
+/docs/newspaper-zodiac/layout-review.json
+/docs/newspaper-zodiac/verification.json
+/docs/user-manual/layout-audit.json
+/docs/user-manual/validation.json
+
+# Tool caches
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Local promo output and scratch backend compatibility copies
+/*.idsig
+/*.mp4
+/*.lnk
+/promo/
+/qrph-transaction-sync-migration.sql
+/qrph-transaction-sync.test.cjs
