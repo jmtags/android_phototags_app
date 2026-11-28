@@ -766,6 +766,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private data class PrintSettings(
+        val savedBoothThemes: List<SavedBoothTheme>,
         val kioskMode: KioskMode,
         val activePrinter: ActivePrinter,
         val thermalBluetoothEnabled: Boolean,
@@ -965,6 +966,12 @@ class MainActivity : ComponentActivity() {
     private var activePrinter = ActivePrinter.CANON_G1010
     private var boothTemplate = PhotoLayoutComposer.BoothTemplate.DOUBLE_STRIP
     private var customTemplateBackgroundUri: String? = null
+    private var savedBoothThemes = emptyList<SavedBoothTheme>()
+    private val editingThemeIds = mutableMapOf<SavedBoothTheme.Mode, String>()
+    private val selectedThemeIds = mutableMapOf<SavedBoothTheme.Mode, String>()
+    private val themeSessionDrafts = mutableMapOf<SavedBoothTheme.Mode, Map<String, String>>()
+    private val savedThemePages = mutableMapOf<SavedBoothTheme.Mode, Int>()
+    private var themeLibraryReadError = false
     private var customTemplateBackgroundTemplate: PhotoLayoutComposer.BoothTemplate? = null
     private var customTemplateFrames = PhotoLayoutComposer.CustomBoothTemplate.defaultFrames()
     private var customTemplateBackgroundPlacement = PhotoLayoutComposer.BackgroundPlacement.default()
@@ -2072,6 +2079,8 @@ class MainActivity : ComponentActivity() {
         if (screenState == ScreenState.QR_PAYMENT) { cancelQrPayment(); return }
         if (isBusy) return
         if (!isAdmin && !preserveSnapshot) {
+            restoreCustomerThemes()
+            editingThemeIds.clear()
             adminSnapshot = capturePrintSettings()
             adminModeMenuSnapshot = captureModeMenuSettings()
         }
@@ -2603,6 +2612,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun capturePrintSettings() = PrintSettings(
+        savedBoothThemes = savedBoothThemes.toList(),
         kioskMode = kioskMode,
         activePrinter = activePrinter,
         thermalBluetoothEnabled = thermalBluetoothEnabled,
@@ -2667,6 +2677,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private fun applyPrintSettings(settings: PrintSettings) {
+        savedBoothThemes = settings.savedBoothThemes.toList()
         kioskMode = settings.kioskMode
         activePrinter = settings.activePrinter
         thermalBluetoothEnabled = settings.thermalBluetoothEnabled
@@ -2803,6 +2814,7 @@ class MainActivity : ComponentActivity() {
 
     private fun switchConfiguredMode(mode: KioskMode) {
         if (mode == kioskMode) return
+        restoreCustomerThemes()
         modePrinterProfiles[kioskMode] = captureModePrinterSettings()
         kioskMode = mode
         modePrinterProfiles[mode]?.let(::applyModePrinterSettings)
@@ -2835,6 +2847,12 @@ class MainActivity : ComponentActivity() {
 
     private fun loadPrintSettings() {
         val preferences = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        savedBoothThemes = runCatching {
+            SavedBoothThemes.decode(preferences.getString("saved_booth_themes_v1", null))
+        }.getOrElse {
+            themeLibraryReadError = true
+            emptyList()
+        }
         kioskMode = KioskMode.entries.firstOrNull {
             it.name == preferences.getString(PREF_KIOSK_MODE, null)
         } ?: kioskMode
@@ -2980,6 +2998,17 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun savePrintSettings() {
+        // Session theme choices must never overwrite the Admin working layout.
+        val sessionLayouts = themeSessionDrafts.keys.associateWith { captureThemeLayout(it) }
+        themeSessionDrafts.forEach { (mode, layout) -> applyThemeLayout(mode, layout) }
+        try {
+            persistPrintSettings()
+        } finally {
+            sessionLayouts.forEach { (mode, layout) -> applyThemeLayout(mode, layout) }
+        }
+    }
+
+    private fun persistPrintSettings() {
         applyPrinterDefaults()
         modePrinterProfiles[kioskMode] = captureModePrinterSettings()
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
@@ -3051,6 +3080,10 @@ class MainActivity : ComponentActivity() {
             .putInt(PREF_RECEIPT_PRINT_DARKNESS, receiptPrintDarkness)
             .putBoolean(PREF_COIN_AUTO_CONNECT, coinAutoConnectEnabled)
             .apply()
+        if (!themeLibraryReadError) {
+            getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                .putString("saved_booth_themes_v1", SavedBoothThemes.encode(savedBoothThemes)).apply()
+        }
     }
 
     private fun loadLicenseSettings() {
@@ -3525,6 +3558,7 @@ class MainActivity : ComponentActivity() {
         var selectedPreview: View? = null
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(savedThemeMenu(SavedBoothTheme.Mode.RECEIPTBOOTH, RECEIPT_TEMPLATE_STEP))
             addView(sectionHint("RECEIPT TEMPLATE"))
             addView(receiptboothTemplateMenu(onSelectionChanged = {
                 selectedPreview?.findViewWithTag<TextView>("receipt-template-title")?.text = receiptboothTemplate.displayName
@@ -3651,7 +3685,8 @@ class MainActivity : ComponentActivity() {
         setPadding(dp(18), dp(16), dp(18), dp(18))
         addView(TextView(this@MainActivity).apply {
             tag = "receipt-template-title"
-            text = receiptboothTemplate.displayName
+            text = savedBoothThemes.firstOrNull { it.id == selectedThemeIds[SavedBoothTheme.Mode.RECEIPTBOOTH] }?.label
+                ?: receiptboothTemplate.displayName
             textSize = if (isLandscapeUi()) 25f else 22f
             setTextColor(if (isLandscapeUi()) Color.WHITE else COLOR_TEXT)
             typeface = Typeface.DEFAULT_BOLD
@@ -3669,7 +3704,9 @@ class MainActivity : ComponentActivity() {
                 tag = "receipt-template-image"
                 scaleType = ImageView.ScaleType.FIT_CENTER
                 adjustViewBounds = false
-                setImageResource(receiptboothTemplate.previewResId)
+                val selectedTheme = savedBoothThemes.firstOrNull { it.id == selectedThemeIds[SavedBoothTheme.Mode.RECEIPTBOOTH] }
+                if (selectedTheme == null) setImageResource(receiptboothTemplate.previewResId)
+                else setOwnedThemePreview(this, selectedTheme)
                 contentDescription = "Selected receipt template"
             }, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -5929,6 +5966,7 @@ class MainActivity : ComponentActivity() {
 
     private fun buildAdminReceiptLayoutPanel(): View {
         val column = screenColumn()
+        column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.RECEIPTBOOTH))
         column.addView(sectionHint("RECEIPTBOOTH ADMIN TEMPLATE"))
         column.addView(optionDescription("Design the receiptbooth template used when Lock to admin template is enabled. Drag frames to move or resize them; switch to Background to move the uploaded picture, stickers, and text."))
         column.addView(switchRow(
@@ -6593,11 +6631,305 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
+    private fun captureThemeLayout(mode: SavedBoothTheme.Mode): Map<String, String> =
+        if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) mapOf(
+            "background" to customTemplateBackgroundUri.orEmpty(),
+            "design" to customTemplateBackgroundTemplate?.name.orEmpty(),
+            "frames" to encodeCustomTemplateFrames(customTemplateFrames),
+            "placement" to encodeBackgroundPlacement(customTemplateBackgroundPlacement),
+            "front" to customTemplateBackgroundInFront.toString(),
+            "stickers" to encodePhotoboothStickers(customTemplateStickers),
+            "template" to boothTemplate.name,
+        ) else mapOf(
+            "background" to receiptboothCustomBackgroundUri.orEmpty(),
+            "design" to receiptboothCustomBackgroundDesign?.name.orEmpty(),
+            "frames" to encodeCustomTemplateFrames(receiptboothCustomFrames),
+            "placement" to encodeBackgroundPlacement(receiptboothCustomBackgroundPlacement),
+            "front" to receiptboothCustomBackgroundInFront.toString(),
+            "stickers" to encodePhotoboothStickers(receiptboothCustomStickers),
+            "textColor" to receiptboothCustomTextColor.toString(),
+            "text" to encodeReceiptTemplateTextOverrides(receiptboothTemplateTextOverrides),
+        )
+
+    private fun applyThemeLayout(mode: SavedBoothTheme.Mode, layout: Map<String, String>) {
+        if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) {
+            customTemplateBackgroundUri = layout["background"]?.takeIf { it.isNotBlank() }
+            customTemplateBackgroundTemplate = PhotoLayoutComposer.BoothTemplate.entries.firstOrNull { it.name == layout["design"] }
+            customTemplateFrames = loadCustomTemplateFrames(layout["frames"])
+            customTemplateBackgroundPlacement = loadBackgroundPlacement(layout["placement"])
+            customTemplateBackgroundInFront = layout["front"].toBoolean()
+            customTemplateStickers.clear()
+            customTemplateStickers += loadPhotoboothStickers(layout["stickers"])
+            boothTemplate = PhotoLayoutComposer.BoothTemplate.entries.firstOrNull { it.name == layout["template"] }
+                ?: PhotoLayoutComposer.BoothTemplate.CUSTOM
+        } else {
+            receiptboothCustomBackgroundUri = layout["background"]?.takeIf { it.isNotBlank() }
+            receiptboothCustomBackgroundDesign = ReceiptboothDesignTemplate.entries.firstOrNull { it.name == layout["design"] }
+            receiptboothCustomFrames = loadReceiptboothCustomFrames(layout["frames"])
+            receiptboothCustomBackgroundPlacement = loadBackgroundPlacement(layout["placement"])
+            receiptboothCustomBackgroundInFront = layout["front"].toBoolean()
+            receiptboothCustomStickers.clear()
+            receiptboothCustomStickers += loadPhotoboothStickers(layout["stickers"])
+            receiptboothCustomTextColor = layout["textColor"]?.toIntOrNull() ?: Color.BLACK
+            receiptboothTemplateTextOverrides.clear()
+            receiptboothTemplateTextOverrides += loadReceiptTemplateTextOverrides(layout["text"])
+        }
+    }
+
+    private fun restoreCustomerTheme(mode: SavedBoothTheme.Mode) {
+        themeSessionDrafts.remove(mode)?.let { applyThemeLayout(mode, it) }
+        selectedThemeIds.remove(mode)
+    }
+
+    private fun restoreCustomerThemes() = SavedBoothTheme.Mode.entries.forEach(::restoreCustomerTheme)
+
+    private fun receiptboothUsesCustomTemplate() = receiptboothLockAdminTemplate ||
+        selectedThemeIds.containsKey(SavedBoothTheme.Mode.RECEIPTBOOTH)
+
+    private fun clearThemeDecorations() {
+        photoboothSignatureStrokes.clear()
+        photoboothSignatureRedoStrokes.clear()
+        photoboothStickers.clear()
+        selectedPhotoboothStickerIndex = -1
+    }
+
+    private fun chooseSavedTheme(theme: SavedBoothTheme, targetStep: Int) {
+        if (selectedThemeIds[theme.mode] != theme.id) {
+            themeSessionDrafts.putIfAbsent(theme.mode, captureThemeLayout(theme.mode))
+            applyThemeLayout(theme.mode, theme.layout)
+            selectedThemeIds[theme.mode] = theme.id
+            if (theme.mode == SavedBoothTheme.Mode.PHOTOBOOTH) boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
+            clearThemeDecorations()
+            if (theme.mode == SavedBoothTheme.Mode.RECEIPTBOOTH) {
+                clearBoothPhotos()
+                selectedImageUri = null
+                selectedImageName = ""
+                previewBitmap?.recycle()
+                previewBitmap = null
+            }
+        }
+        showStep(targetStep)
+    }
+
+    private fun buildSavedThemeAdminPanel(mode: SavedBoothTheme.Mode): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(sectionHint("SAVED EVENT TEMPLATES"))
+        addView(optionDescription("Create a layout below, then save it as a named template. Turn off Lock to Admin template to let customers choose saved themes. Changes are kept when you save Admin settings."))
+        if (themeLibraryReadError) {
+            addView(optionDescription("The saved library could not be read. It has been kept on this device. Other settings can still be saved."))
+            return@apply
+        }
+        fun action(label: String, run: () -> Unit) = Button(this@MainActivity).apply {
+            text = label
+            styleSecondaryButton(this, COLOR_ACCENT)
+            setOnClickListener { run() }
+        }
+        addView(action("New blank template") {
+            editingThemeIds.remove(mode)
+            applyThemeLayout(mode, emptyMap())
+            if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) {
+                receiptboothUndoStack.clear()
+                receiptboothRedoStack.clear()
+            }
+            refreshAdminScreen()
+        })
+        addView(action("Save as new template") { showSaveThemeDialog(mode, null) })
+        val editing = savedBoothThemes.firstOrNull { it.mode == mode && it.id == editingThemeIds[mode] }
+        if (editing != null) addView(action("Update ${editing.name}") { showSaveThemeDialog(mode, editing) })
+        savedBoothThemes.filter { it.mode == mode }.forEach { theme ->
+            addView(checkboxRow(theme.label, if (theme.id == editing?.id) "Editing this template" else "Show in customer theme selection", theme.visible) { visible ->
+                savedBoothThemes = SavedBoothThemes.upsert(savedBoothThemes, theme.copy(visible = visible))
+                refreshAdminScreen()
+            })
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                addView(action("Edit") {
+                    applyThemeLayout(mode, theme.layout)
+                    if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) {
+                        boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
+                        selectedCustomTemplateFrame = 0
+                        selectedCustomTemplateStickerIndex = -1
+                    } else {
+                        selectedReceiptboothCustomFrame = 0
+                        selectedReceiptboothCustomStickerIndex = -1
+                        receiptboothUndoStack.clear()
+                        receiptboothRedoStack.clear()
+                    }
+                    editingThemeIds[mode] = theme.id
+                    refreshAdminScreen()
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                addView(action("Delete") {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Delete ${theme.name}?")
+                        .setMessage("Remove this saved theme from the selection? Your current editor layout will be kept.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Delete") { _, _ ->
+                            savedBoothThemes = savedBoothThemes.filterNot { it.id == theme.id }
+                            if (editingThemeIds[mode] == theme.id) editingThemeIds.remove(mode)
+                            refreshAdminScreen()
+                        }.show()
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            })
+        }
+    }
+
+    private fun showSaveThemeDialog(mode: SavedBoothTheme.Mode, existing: SavedBoothTheme?) {
+        val name = EditText(this).apply {
+            hint = "Template name"
+            setText(existing?.name.orEmpty())
+            setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(80))
+        }
+        val event = EditText(this).apply {
+            hint = "Event name (optional)"
+            setText(existing?.event.orEmpty())
+            setSingleLine(true)
+            filters = arrayOf(InputFilter.LengthFilter(80))
+        }
+        val fields = screenColumn().apply { addView(name); addView(event) }
+        val dialog = AlertDialog.Builder(this).setTitle(if (existing == null) "Save new template" else "Update template")
+            .setView(fields).setNegativeButton("Cancel", null).setPositiveButton("Save", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (name.text.toString().isBlank()) { name.error = "Enter a template name"; return@setOnClickListener }
+                runCatching {
+                    val layout = captureThemeLayout(mode).toMutableMap()
+                    layout["template"] = PhotoLayoutComposer.BoothTemplate.CUSTOM.name
+                    // Copy uploaded artwork into app storage so a theme survives removal of the source file.
+                    layout["background"]?.takeIf { it.isNotBlank() }?.let { source ->
+                        val directory = File(filesDir, "saved-theme-artwork").apply { mkdirs() }
+                        val uri = Uri.parse(source)
+                        val owned = uri.scheme == "file" && uri.path?.let { File(it).canonicalFile.parentFile == directory.canonicalFile } == true
+                        if (!owned) {
+                            val file = File(directory, "${java.util.UUID.randomUUID()}.image")
+                            try {
+                                contentResolver.openInputStream(uri).use { input ->
+                                    requireNotNull(input) { "Cannot open the background image" }
+                                    file.outputStream().use { output -> input.copyTo(output) }
+                                }
+                                layout["background"] = Uri.fromFile(file).toString()
+                            } catch (error: Exception) { file.delete(); throw error }
+                        }
+                    }
+                    val theme = SavedBoothTheme(existing?.id ?: java.util.UUID.randomUUID().toString(),
+                        name.text.toString().trim(), event.text.toString().trim(), mode, existing?.visible ?: true, layout)
+                    val next = SavedBoothThemes.upsert(savedBoothThemes, theme)
+                    SavedBoothThemes.encode(next) // Validate before changing the draft library.
+                    applyThemeLayout(mode, layout)
+                    savedBoothThemes = next
+                    editingThemeIds[mode] = theme.id
+                    dialog.dismiss()
+                    refreshAdminScreen()
+                    Toast.makeText(this, "Template added. Save Admin settings to keep it.", Toast.LENGTH_SHORT).show()
+                }.onFailure { name.error = "Could not save the template. Check the background image and device storage." }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun savedThemeThumbnail(theme: SavedBoothTheme): Bitmap? {
+        val previous = captureThemeLayout(theme.mode)
+        return try {
+            applyThemeLayout(theme.mode, theme.layout)
+            if (theme.mode == SavedBoothTheme.Mode.PHOTOBOOTH) {
+                val original = templatePreviewBitmap(PhotoLayoutComposer.BoothTemplate.CUSTOM)
+                val scaled = Bitmap.createScaledBitmap(original, 160,
+                    (160f * original.height / original.width).roundToInt().coerceAtLeast(1), true)
+                if (scaled !== original) original.recycle()
+                scaled
+            } else {
+                val photos = List(receiptboothCustomFrames.size) { index ->
+                    Bitmap.createBitmap(80, 100, Bitmap.Config.ARGB_8888).apply {
+                        eraseColor(intArrayOf(0xffd9e5f2.toInt(), 0xfff1d8df.toInt())[index % 2])
+                    }
+                }
+                try {
+                    composeCustomReceiptboothBitmap(photos = photos, photoPlacements = emptyList(),
+                        filter = ReceiptboothFilter.ORIGINAL, printWidthDots = 160,
+                        backgroundUri = receiptboothCustomBackgroundUri, backgroundDesign = receiptboothCustomBackgroundDesign,
+                        frames = receiptboothCustomFrames, backgroundPlacement = receiptboothCustomBackgroundPlacement,
+                        backgroundInFront = receiptboothCustomBackgroundInFront, adminStickers = receiptboothCustomStickers,
+                        includeDecorations = false, strokes = emptyList(), stickers = emptyList())
+                } finally { photos.forEach { it.recycle() } }
+            }
+        } catch (_: Exception) { null }
+        finally { applyThemeLayout(theme.mode, previous) }
+    }
+
+    private fun savedThemeMenu(mode: SavedBoothTheme.Mode, targetStep: Int): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        val choices = SavedBoothThemes.choices(savedBoothThemes, mode)
+        if (choices.isEmpty()) return@apply
+        addView(sectionHint("EVENT TEMPLATES"))
+        val pageCount = (choices.size + 5) / 6
+        val page = (savedThemePages[mode] ?: 0).coerceIn(0, pageCount - 1)
+        choices.drop(page * 6).take(6).chunked(2).forEach { pair ->
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                pair.forEach { theme ->
+                    val selected = selectedThemeIds[mode] == theme.id
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                        setPadding(dp(5), dp(5), dp(5), dp(5))
+                        background = premiumButtonBackground(if (selected) COLOR_PRINT else COLOR_SURFACE,
+                            if (selected) COLOR_PRINT else COLOR_BORDER, COLOR_RIPPLE_DARK)
+                        addView(ImageView(this@MainActivity).apply {
+                            scaleType = ImageView.ScaleType.FIT_CENTER
+                            setOwnedThemePreview(this, theme)
+                            contentDescription = "${theme.name} preview"
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+                        addView(TextView(this@MainActivity).apply {
+                            text = theme.label
+                            gravity = Gravity.CENTER
+                            textSize = 12f
+                            maxLines = 2
+                            ellipsize = TextUtils.TruncateAt.END
+                            setTextColor(if (selected) Color.WHITE else COLOR_TEXT)
+                        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(38)))
+                        contentDescription = theme.label
+                        isFocusable = true
+                        setOnClickListener { chooseSavedTheme(theme, targetStep) }
+                    }, LinearLayout.LayoutParams(0, dp(150), 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+                }
+                if (pair.size == 1) addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(150), 1f))
+            })
+        }
+        if (pageCount > 1) addView(LinearLayout(this@MainActivity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            fun pageButton(label: String, destination: Int) = Button(this@MainActivity).apply {
+                text = label
+                styleSecondaryButton(this, COLOR_ACCENT)
+                isEnabled = destination in 0 until pageCount
+                setOnClickListener { savedThemePages[mode] = destination; showStep(targetStep) }
+            }
+            addView(pageButton("Previous", page - 1), LinearLayout.LayoutParams(0, dp(48), 1f))
+            addView(TextView(this@MainActivity).apply {
+                text = "${page + 1} / $pageCount"
+                gravity = Gravity.CENTER
+                setTextColor(COLOR_MUTED)
+            }, LinearLayout.LayoutParams(dp(64), dp(48)))
+            addView(pageButton("Next", page + 1), LinearLayout.LayoutParams(0, dp(48), 1f))
+        })
+    }
+
+    private fun setOwnedThemePreview(view: ImageView, theme: SavedBoothTheme) {
+        val bitmap = savedThemeThumbnail(theme)
+        view.setImageBitmap(bitmap)
+        view.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(v: View) = Unit
+            override fun onViewDetachedFromWindow(v: View) {
+                view.setImageDrawable(null)
+                bitmap?.takeUnless { it.isRecycled }?.recycle()
+            }
+        })
+    }
+
     private fun buildCustomTemplateAdminPanel(): View {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(4), 0, dp(8))
         }
+        column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.PHOTOBOOTH))
         column.addView(optionDescription("Upload a background, position the four photo windows, and rotate each frame used by the Admin template."))
         column.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -8381,7 +8713,7 @@ class MainActivity : ComponentActivity() {
         val previewPhotos = boothPreviewBitmaps.map { applyReceiptboothFilter(it, receiptboothFilter) }
         val ownedPreviewPhotos = previewPhotos.filterIndexed { index, bitmap -> bitmap !== boothPreviewBitmaps[index] }
         val renderPhotos: (List<ReceiptPhotoPlacement>) -> Bitmap = { placements ->
-            if (receiptboothLockAdminTemplate) {
+            if (receiptboothUsesCustomTemplate()) {
             composeCustomReceiptboothBitmap(
                 photos = previewPhotos,
                 photoPlacements = placements,
@@ -8411,7 +8743,7 @@ class MainActivity : ComponentActivity() {
         }
         layoutPreviewBitmap = renderPhotos(receiptboothPhotoPlacements.toList())
         val preview = requireNotNull(layoutPreviewBitmap)
-        val photoFrames = if (receiptboothLockAdminTemplate) {
+        val photoFrames = if (receiptboothUsesCustomTemplate()) {
             receiptboothCustomFrames.map { receiptboothFrameToRect(it, preview.width, preview.height) }
         } else {
             val design = receiptboothDesignTemplate
@@ -8602,7 +8934,7 @@ class MainActivity : ComponentActivity() {
                 gravity = Gravity.CENTER_VERTICAL
                 setBackgroundColor(COLOR_HEADER)
                 setPadding(dp(34), dp(18), dp(34), dp(22))
-                if (!receiptboothLockAdminTemplate) {
+                if (!receiptboothUsesCustomTemplate()) {
                     addView(receiptboothDesignSelector(vertical = true), LinearLayout.LayoutParams(dp(118), LinearLayout.LayoutParams.MATCH_PARENT).apply {
                         marginEnd = dp(16)
                     })
@@ -8643,7 +8975,7 @@ class MainActivity : ComponentActivity() {
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    if (!receiptboothLockAdminTemplate) {
+                    if (!receiptboothUsesCustomTemplate()) {
                         addView(receiptboothDesignSelector(vertical = true), LinearLayout.LayoutParams(
                             dp(96),
                             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -8937,6 +9269,7 @@ class MainActivity : ComponentActivity() {
                 if (photoboothLockAdminTemplate) {
                     addView(optionDescription("The admin template is locked for this session."))
                 } else {
+                    addView(savedThemeMenu(SavedBoothTheme.Mode.PHOTOBOOTH, PHOTOBOOTH_SIGN_STEP))
                     addView(photoboothTemplateCarousel(), LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         dp(132),
@@ -9751,7 +10084,10 @@ class MainActivity : ComponentActivity() {
                     setPadding(0, dp(8), 0, 0)
                     titles += this
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(34)))
-                setOnClickListener { carousel.select(index) }
+                setOnClickListener {
+                    if (selectedThemeIds.containsKey(SavedBoothTheme.Mode.RECEIPTBOOTH)) carousel.onSelected?.invoke(index)
+                    else carousel.select(index)
+                }
             }
             cards += card
             carousel.track.addView(card, LinearLayout.LayoutParams(dp(190), cardHeight))
@@ -9788,7 +10124,7 @@ class MainActivity : ComponentActivity() {
         addView(navigation, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
         fun refreshSelection(index: Int) {
             cards.forEachIndexed { cardIndex, card ->
-                val selected = cardIndex == index
+                val selected = cardIndex == index && selectedThemeIds[SavedBoothTheme.Mode.RECEIPTBOOTH] == null
                 card.isSelected = selected
                 card.background = premiumButtonBackground(
                     fillColor = if (selected) COLOR_PRINT else COLOR_SURFACE,
@@ -9803,8 +10139,20 @@ class MainActivity : ComponentActivity() {
             next.isEnabled = index < templates.lastIndex
             next.alpha = if (next.isEnabled) 1f else 0.3f
         }
-        carousel.onSelected = { index ->
+        carousel.onSelected = selection@ { index ->
             val template = templates[index]
+            if (selectedThemeIds.containsKey(SavedBoothTheme.Mode.RECEIPTBOOTH)) {
+                restoreCustomerTheme(SavedBoothTheme.Mode.RECEIPTBOOTH)
+                receiptboothTemplate = template
+                clearThemeDecorations()
+                clearBoothPhotos()
+                selectedImageUri = null
+                selectedImageName = ""
+                previewBitmap?.recycle()
+                previewBitmap = null
+                showStep(RECEIPT_TEMPLATE_STEP)
+                return@selection
+            }
             if (receiptboothTemplate != template) {
                 val scrollY = receiptboothTemplateScrollY
                 photoboothSignatureStrokes.clear()
@@ -9868,7 +10216,7 @@ class MainActivity : ComponentActivity() {
             rows.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 rowItems.forEachIndexed { columnIndex, template ->
-                    val selected = boothTemplate == template
+                    val selected = boothTemplate == template && selectedThemeIds[SavedBoothTheme.Mode.PHOTOBOOTH] == null
                     addView(LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER
@@ -9885,7 +10233,7 @@ class MainActivity : ComponentActivity() {
                                 scaleType = ImageView.ScaleType.CENTER_CROP
                                 bundledBoothTemplateResourceId(template)?.let { resourceId ->
                                     setImageResource(resourceId)
-                                } ?: setImageBitmap(templatePreviewBitmap(template))
+                                } ?: setImageBitmap(customerBoothTemplatePreview(template))
                             }, FrameLayout.LayoutParams(
                                 FrameLayout.LayoutParams.MATCH_PARENT,
                                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -9910,12 +10258,13 @@ class MainActivity : ComponentActivity() {
                             dp(25),
                         ))
                         setOnClickListener {
-                            if (boothTemplate != template) {
+                            if (boothTemplate != template || selectedThemeIds.containsKey(SavedBoothTheme.Mode.PHOTOBOOTH)) {
                                 photoboothSignatureStrokes.clear()
                                 photoboothSignatureRedoStrokes.clear()
                                 photoboothStickers.clear()
                                 selectedPhotoboothStickerIndex = -1
                             }
+                            restoreCustomerTheme(SavedBoothTheme.Mode.PHOTOBOOTH)
                             boothTemplate = template
                             onTemplateSelected()
                             showStep(targetStep)
@@ -9934,6 +10283,7 @@ class MainActivity : ComponentActivity() {
                 if (rowIndex > 0) topMargin = dp(8)
             })
         }
+        rows.addView(savedThemeMenu(SavedBoothTheme.Mode.PHOTOBOOTH, targetStep))
         return rows
     }
 
@@ -9949,7 +10299,7 @@ class MainActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, dp(4), 0)
             templates.forEachIndexed { index, template ->
-                val selected = boothTemplate == template
+                val selected = boothTemplate == template && selectedThemeIds[SavedBoothTheme.Mode.PHOTOBOOTH] == null
                 addView(LinearLayout(this@MainActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
@@ -9966,7 +10316,7 @@ class MainActivity : ComponentActivity() {
                             scaleType = ImageView.ScaleType.CENTER_CROP
                             bundledBoothTemplateResourceId(template)?.let { resourceId ->
                                 setImageResource(resourceId)
-                            } ?: setImageBitmap(templatePreviewBitmap(template))
+                            } ?: setImageBitmap(customerBoothTemplatePreview(template))
                         }, FrameLayout.LayoutParams(
                             FrameLayout.LayoutParams.MATCH_PARENT,
                             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -9991,12 +10341,13 @@ class MainActivity : ComponentActivity() {
                         dp(23),
                     ))
                     setOnClickListener {
-                        if (boothTemplate != template) {
+                        if (boothTemplate != template || selectedThemeIds.containsKey(SavedBoothTheme.Mode.PHOTOBOOTH)) {
                             photoboothSignatureStrokes.clear()
                             photoboothSignatureRedoStrokes.clear()
                             photoboothStickers.clear()
                             selectedPhotoboothStickerIndex = -1
                         }
+                        restoreCustomerTheme(SavedBoothTheme.Mode.PHOTOBOOTH)
                         boothTemplate = template
                         photoboothTemplateCarouselX = this@carousel.scrollX
                         showStep(targetStep)
@@ -10010,6 +10361,16 @@ class MainActivity : ComponentActivity() {
             FrameLayout.LayoutParams.MATCH_PARENT,
         ))
         post { scrollTo(photoboothTemplateCarouselX, 0) }
+    }
+
+    private fun customerBoothTemplatePreview(template: PhotoLayoutComposer.BoothTemplate): Bitmap {
+        val draft = themeSessionDrafts[SavedBoothTheme.Mode.PHOTOBOOTH]
+        if (template != PhotoLayoutComposer.BoothTemplate.CUSTOM || draft == null) return templatePreviewBitmap(template)
+        val selected = captureThemeLayout(SavedBoothTheme.Mode.PHOTOBOOTH)
+        return try {
+            applyThemeLayout(SavedBoothTheme.Mode.PHOTOBOOTH, draft)
+            templatePreviewBitmap(template)
+        } finally { applyThemeLayout(SavedBoothTheme.Mode.PHOTOBOOTH, selected) }
     }
 
     private fun visibleCustomerBoothTemplates(): List<PhotoLayoutComposer.BoothTemplate> =
@@ -11169,7 +11530,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun receiptboothActiveFrameCount(): Int =
-        if (receiptboothLockAdminTemplate) {
+        if (receiptboothUsesCustomTemplate()) {
             receiptboothCustomFrames.size.coerceIn(1, MAX_RECEIPTBOOTH_CUSTOM_FRAMES)
         } else {
             receiptboothTemplate.photoCount
@@ -12781,7 +13142,7 @@ class MainActivity : ComponentActivity() {
             receiptboothTemplate = receiptboothTemplate,
             receiptboothPrintCopies = effectiveReceiptboothPrintCopies(),
             receiptboothPhotoPlacements = receiptboothPhotoPlacements.toList(),
-            receiptboothUseAdminTemplate = receiptboothLockAdminTemplate,
+            receiptboothUseAdminTemplate = receiptboothUsesCustomTemplate(),
             receiptboothCustomBackgroundUri = receiptboothCustomBackgroundUri,
             receiptboothCustomBackgroundDesign = receiptboothCustomBackgroundDesign,
             receiptboothCustomFrames = receiptboothCustomFrames.toList(),
@@ -14813,6 +15174,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startNewSession() {
+        restoreCustomerThemes()
         finishQrFulfillment(success = false)
         stopSpecialScreenEffects()
         awaitingPhotoPrint = false
@@ -14939,6 +15301,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginSelectedModeSession() {
+        restoreCustomerThemes()
         if (!ensureLicensedOrTrialAccess("start a session")) return
         sessionRetakeRetriesUsed = 0
         clearSessionPhotos()

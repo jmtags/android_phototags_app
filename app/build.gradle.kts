@@ -11,8 +11,8 @@ android {
         applicationId = "com.phototags"
         minSdk = 26
         targetSdk = 35
-        versionCode = 128
-        versionName = "0.2.117"
+        versionCode = 129
+        versionName = "0.2.118"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
