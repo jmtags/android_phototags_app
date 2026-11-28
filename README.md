@@ -2,7 +2,7 @@
 
 PhotoTags provides Photobooth, Receipt Booth, Photo ID, and A4 Newspaper Booth experiences, with Admin configuration, camera capture, supported printer integrations, and photo downloads.
 
-The current Android version is **0.2.115 (126)**. It preserves the reverted Photobooth and Receipt Booth layouts and the compact Newspaper Booth editor. Newspaper Booth uses a custom birth-date dialog with Year, Month, and Day dropdowns. Version codes continue increasing so the preserved layouts can be distributed as updates.
+The current Android version is **0.2.116 (127)**. It preserves the reverted Photobooth and Receipt Booth layouts and the compact Newspaper Booth editor. Newspaper Booth uses a custom birth-date dialog with Year, Month, and Day dropdowns. Receipt Booth can optionally use the Branding business name on all built-in templates. Version codes continue increasing so the preserved layouts can be distributed as updates.
 
 ## Project layout
 
@@ -27,6 +27,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. Local S
 
 - [Quick setup](docs/quick-setup.md)
 - [Customer mode menu](docs/customer-mode-menu.md)
+- [Receipt Booth template branding](docs/receipt-template-branding.md)
 - [Newspaper Booth](docs/newspaper-booth.md)
 - [Offline newspaper zodiac feature](docs/newspaper-zodiac/README.md)
 - [Expanded user manual](docs/user-manual/PhotoTags_User_Manual_0.2.109_Expanded.pdf)

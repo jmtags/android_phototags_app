@@ -791,6 +791,7 @@ class MainActivity : ComponentActivity() {
         val requireAdminPin: Boolean,
         val idPhotoShowGallerySelect: Boolean,
         val landingBusinessName: String,
+        val receiptboothUseBrandingName: Boolean,
         val landingTagline: String,
         val landingBusinessNameColor: Int,
         val landingTaglineColor: Int,
@@ -886,6 +887,7 @@ class MainActivity : ComponentActivity() {
         val receiptboothCustomStickers: List<PhotoboothSticker>,
         val receiptboothDesignTemplate: ReceiptboothDesignTemplate,
         val receiptboothTemplateTextOverrides: Map<String, String>,
+        val receiptboothBrandName: String?,
         val receiptboothFilter: ReceiptboothFilter,
         val receiptPrintBrightness: Int,
         val receiptPrintDarkness: Int,
@@ -1017,6 +1019,7 @@ class MainActivity : ComponentActivity() {
     private var requireAdminPin = false
     private var idPhotoShowGallerySelect = true
     private var landingBusinessName = ""
+    private var receiptboothUseBrandingName = false
     private var landingTagline = ""
     private var landingBusinessNameColor = DEFAULT_LANDING_BUSINESS_NAME_COLOR
     private var landingTaglineColor = DEFAULT_LANDING_TAGLINE_COLOR
@@ -2622,6 +2625,7 @@ class MainActivity : ComponentActivity() {
         requireAdminPin = requireAdminPin,
         idPhotoShowGallerySelect = idPhotoShowGallerySelect,
         landingBusinessName = landingBusinessName,
+        receiptboothUseBrandingName = receiptboothUseBrandingName,
         landingTagline = landingTagline,
         landingBusinessNameColor = landingBusinessNameColor,
         landingTaglineColor = landingTaglineColor,
@@ -2690,6 +2694,7 @@ class MainActivity : ComponentActivity() {
         requireAdminPin = settings.requireAdminPin
         idPhotoShowGallerySelect = settings.idPhotoShowGallerySelect
         landingBusinessName = settings.landingBusinessName
+        receiptboothUseBrandingName = settings.receiptboothUseBrandingName
         landingTagline = settings.landingTagline
         landingBusinessNameColor = settings.landingBusinessNameColor
         landingTaglineColor = settings.landingTaglineColor
@@ -2886,6 +2891,7 @@ class MainActivity : ComponentActivity() {
         requireAdminPin = preferences.getBoolean(PREF_REQUIRE_ADMIN_PIN, requireAdminPin)
         idPhotoShowGallerySelect = preferences.getBoolean(PREF_ID_PHOTO_SHOW_GALLERY_SELECT, idPhotoShowGallerySelect)
         landingBusinessName = preferences.getString(PREF_LANDING_BUSINESS_NAME, landingBusinessName).orEmpty()
+        receiptboothUseBrandingName = preferences.getBoolean(PREF_RECEIPTBOOTH_USE_BRANDING_NAME, false)
         landingTagline = preferences.getString(PREF_LANDING_TAGLINE, landingTagline).orEmpty()
         landingBusinessNameColor = preferences.getInt(PREF_LANDING_BUSINESS_NAME_COLOR, landingBusinessNameColor)
         landingTaglineColor = preferences.getInt(PREF_LANDING_TAGLINE_COLOR, landingTaglineColor)
@@ -3003,6 +3009,7 @@ class MainActivity : ComponentActivity() {
             .putBoolean(PREF_REQUIRE_ADMIN_PIN, requireAdminPin)
             .putBoolean(PREF_ID_PHOTO_SHOW_GALLERY_SELECT, idPhotoShowGallerySelect)
             .putString(PREF_LANDING_BUSINESS_NAME, landingBusinessName)
+            .putBoolean(PREF_RECEIPTBOOTH_USE_BRANDING_NAME, receiptboothUseBrandingName)
             .putString(PREF_LANDING_TAGLINE, landingTagline)
             .putInt(PREF_LANDING_BUSINESS_NAME_COLOR, landingBusinessNameColor)
             .putInt(PREF_LANDING_TAGLINE_COLOR, landingTaglineColor)
@@ -5673,6 +5680,12 @@ class MainActivity : ComponentActivity() {
         ) { value ->
             landingTagline = value.trim()
         })
+        column.addView(sectionHint("RECEIPT BOOTH TEMPLATES"))
+        column.addView(switchRow(
+            "Use business name on receipt templates",
+            "Replace PhotoTags labels and credits with the Business name above, keeping each template's text style. A blank name keeps the original wording.",
+            receiptboothUseBrandingName,
+        ) { enabled -> receiptboothUseBrandingName = enabled })
         column.addView(sectionHint("LANDING TEXT COLORS"))
         column.addView(landingTextColorSelector(
             title = "Business name color",
@@ -7105,6 +7118,7 @@ class MainActivity : ComponentActivity() {
     private fun decodeReceiptboothDesignBackground(
         design: ReceiptboothDesignTemplate,
         textOverrides: Map<String, String>,
+        brandingName: String? = receiptboothBrandName(),
     ): Bitmap? {
         val source = BitmapFactory.decodeResource(resources, design.drawableResId) ?: return null
         val bitmap = source.copy(Bitmap.Config.ARGB_8888, true)
@@ -7122,17 +7136,69 @@ class MainActivity : ComponentActivity() {
             fillPaint,
         )
         receiptTemplateTextFields(design).forEach { field ->
+            val value = textOverrides[receiptTemplateTextKey(design, field)] ?: field.defaultText
+            val region = if (value == field.defaultText && ReceiptTemplateBranding.text(value, brandingName) != value) {
+                ReceiptTemplateBranding.regions[design.name]?.firstOrNull { it.fieldId == field.id }
+            } else null
             val rect = RectF(
-                field.left * bitmap.width,
-                field.top * bitmap.height,
-                field.right * bitmap.width,
-                field.bottom * bitmap.height,
+                (region?.left ?: field.left) * bitmap.width,
+                (region?.top ?: field.top) * bitmap.height,
+                (region?.right ?: field.right) * bitmap.width,
+                (region?.bottom ?: field.bottom) * bitmap.height,
             )
             canvas.drawRect(rect, fillPaint)
-            val value = textOverrides[receiptTemplateTextKey(design, field)] ?: field.defaultText
-            drawReceiptTemplateText(canvas, rect, value, field)
+            val sourceText = region?.original ?: value
+            val branded = ReceiptTemplateBranding.text(sourceText, brandingName)
+            val renderField = if (region != null) field.copy(maxLines = 1) else field
+            drawReceiptTemplateText(canvas, rect, branded, renderField, clipToBounds = branded != sourceText)
         }
+        drawReceiptTemplateBranding(canvas, design, brandingName,
+            receiptTemplateTextFields(design).map { it.id }.toSet())
         return bitmap
+    }
+
+    private fun receiptboothBrandName(): String? =
+        ReceiptTemplateBranding.companyName(receiptboothUseBrandingName, landingBusinessName)
+
+    private fun drawReceiptTemplateBranding(
+        canvas: Canvas,
+        design: ReceiptboothDesignTemplate,
+        brandingName: String?,
+        coveredFields: Set<String> = emptySet(),
+    ) {
+        if (brandingName.isNullOrBlank()) return
+        val fill = Paint().apply { color = Color.WHITE }
+        ReceiptTemplateBranding.regions[design.name].orEmpty().forEach { region ->
+            if (region.fieldId in coveredFields) return@forEach
+            val rect = RectF(region.left * canvas.width, region.top * canvas.height,
+                region.right * canvas.width, region.bottom * canvas.height)
+            val field = ReceiptTemplateTextField(region.fieldId, "Brand", region.original,
+                region.left, region.top, region.right, region.bottom, 1,
+                ReceiptTemplateTextStyle.valueOf(region.style.name))
+            canvas.drawRect(rect, fill)
+            drawReceiptTemplateText(canvas, rect, ReceiptTemplateBranding.text(region.original, brandingName),
+                field, clipToBounds = true)
+        }
+    }
+
+    private fun decodeReceiptboothBrandedArtwork(design: ReceiptboothDesignTemplate, brandingName: String?): Bitmap? {
+        val bitmap = BitmapFactory.decodeResource(resources, design.drawableResId, BitmapFactory.Options().apply {
+            inMutable = !brandingName.isNullOrBlank()
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }) ?: return null
+        if (!brandingName.isNullOrBlank()) drawReceiptTemplateBranding(Canvas(bitmap), design, brandingName)
+        return bitmap
+    }
+
+    private fun setReceiptboothDesignThumbnail(view: ImageView, design: ReceiptboothDesignTemplate) {
+        val name = receiptboothBrandName()
+        if (name == null) { view.setImageResource(design.drawableResId); return }
+        val artwork = decodeReceiptboothBrandedArtwork(design, name) ?: return
+        val width = minOf(240, artwork.width)
+        val thumbnail = Bitmap.createScaledBitmap(artwork, width,
+            (artwork.height * width.toFloat() / artwork.width).roundToInt(), true)
+        if (thumbnail !== artwork) artwork.recycle()
+        view.setImageBitmap(thumbnail)
     }
 
     private fun drawReceiptTemplateText(
@@ -7140,6 +7206,7 @@ class MainActivity : ComponentActivity() {
         rect: RectF,
         value: String,
         field: ReceiptTemplateTextField,
+        clipToBounds: Boolean = false,
     ) {
         if (value.isEmpty() || rect.width() <= 1f || rect.height() <= 1f) return
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -7152,7 +7219,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         val width = rect.width().roundToInt().coerceAtLeast(1)
-        var textSize = (rect.height() * if (field.maxLines == 1) 0.72f else 0.58f).coerceAtLeast(6f)
+        val minimumSize = if (clipToBounds) 0.5f else 6f
+        var textSize = (rect.height() * if (field.maxLines == 1) 0.72f else 0.58f).coerceAtLeast(minimumSize)
         var layout: StaticLayout
         while (true) {
             textPaint.textSize = textSize
@@ -7162,10 +7230,12 @@ class MainActivity : ComponentActivity() {
                 .setMaxLines(field.maxLines)
                 .build()
             val complete = layout.lineCount > 0 && layout.getLineEnd(layout.lineCount - 1) >= value.length
-            if ((complete && layout.height <= rect.height()) || textSize <= 6f) break
-            textSize -= 1f
+            val fitsWidth = !clipToBounds || (0 until layout.lineCount).all { layout.getLineWidth(it) <= rect.width() }
+            if ((complete && fitsWidth && layout.height <= rect.height()) || textSize <= minimumSize) break
+            textSize = if (clipToBounds) (textSize - 1f).coerceAtLeast(minimumSize) else textSize - 1f
         }
         val saveCount = canvas.save()
+        if (clipToBounds) canvas.clipRect(rect)
         canvas.translate(rect.left, rect.top + ((rect.height() - layout.height) / 2f).coerceAtLeast(0f))
         layout.draw(canvas)
         canvas.restoreToCount(saveCount)
@@ -7380,7 +7450,7 @@ class MainActivity : ComponentActivity() {
                             )
                             addView(ImageView(this@MainActivity).apply {
                                 scaleType = ImageView.ScaleType.FIT_CENTER
-                                setImageResource(design.drawableResId)
+                                setReceiptboothDesignThumbnail(this, design)
                                 contentDescription = design.displayName
                             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
                             addView(TextView(this@MainActivity).apply {
@@ -9066,7 +9136,7 @@ class MainActivity : ComponentActivity() {
             rippleColor = COLOR_RIPPLE_DARK,
         )
         addView(ImageView(this@MainActivity).apply {
-            setImageResource(design.drawableResId)
+            setReceiptboothDesignThumbnail(this, design)
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = roundedDrawable(Color.WHITE, 5, COLOR_BORDER)
             clipToOutline = false
@@ -11466,13 +11536,14 @@ class MainActivity : ComponentActivity() {
         filter: ReceiptboothFilter = ReceiptboothFilter.CLASSIC,
         printBrightness: Int = receiptPrintBrightness,
         printDarkness: Int = receiptPrintDarkness,
+        brandingName: String? = receiptboothBrandName(),
         includeDecorations: Boolean,
         printWidthDots: Int = activePrinter.thermalPrintWidthDots(),
         strokes: List<PhotoboothSignatureStroke> = photoboothSignatureStrokes,
         stickers: List<PhotoboothSticker> = photoboothStickers,
     ): Bitmap {
         val width = printWidthDots
-        val designBitmap = requireNotNull(BitmapFactory.decodeResource(resources, design.drawableResId)) {
+        val designBitmap = requireNotNull(decodeReceiptboothBrandedArtwork(design, brandingName)) {
             "Could not load ${design.displayName} receipt design."
         }
         val height = (width * designBitmap.height.toFloat() / designBitmap.width).roundToInt()
@@ -11593,6 +11664,7 @@ class MainActivity : ComponentActivity() {
         filter: ReceiptboothFilter = receiptboothFilter,
         printBrightness: Int = receiptPrintBrightness,
         printDarkness: Int = receiptPrintDarkness,
+        brandingName: String? = receiptboothBrandName(),
         includeDecorations: Boolean,
         printWidthDots: Int = activePrinter.thermalPrintWidthDots(),
         strokes: List<PhotoboothSignatureStroke>,
@@ -11609,7 +11681,7 @@ class MainActivity : ComponentActivity() {
             typeface = Typeface.DEFAULT_BOLD
         }
         canvas.drawColor(Color.WHITE)
-        val background = backgroundDesign?.let { decodeReceiptboothDesignBackground(it, templateTextOverrides) }
+        val background = backgroundDesign?.let { decodeReceiptboothDesignBackground(it, templateTextOverrides, brandingName) }
             ?: backgroundUri?.let { runCatching { decodeBitmap(Uri.parse(it), width, height) }.getOrNull() }
         val effectiveBackgroundInFront = backgroundInFront && backgroundDesign == null
         val effectiveBackgroundPlacement = if (backgroundDesign != null) {
@@ -12700,6 +12772,7 @@ class MainActivity : ComponentActivity() {
             receiptboothCustomStickers = receiptboothCustomStickers.toList(),
             receiptboothDesignTemplate = receiptboothDesignTemplate,
             receiptboothTemplateTextOverrides = receiptboothTemplateTextOverrides.toMap(),
+            receiptboothBrandName = receiptboothBrandName(),
             receiptboothFilter = receiptboothFilter,
             receiptPrintBrightness = receiptPrintBrightness,
             receiptPrintDarkness = receiptPrintDarkness,
@@ -13232,6 +13305,7 @@ class MainActivity : ComponentActivity() {
                             backgroundInFront = request.receiptboothCustomBackgroundInFront,
                             adminStickers = request.receiptboothCustomStickers,
                             templateTextOverrides = request.receiptboothTemplateTextOverrides,
+                            brandingName = request.receiptboothBrandName,
                             filter = request.receiptboothFilter,
                             printBrightness = request.receiptPrintBrightness,
                             printDarkness = request.receiptPrintDarkness,
@@ -13246,6 +13320,7 @@ class MainActivity : ComponentActivity() {
                             photoPlacements = listOf(request.receiptboothPhotoPlacements.getOrElse(photoIndex) { ReceiptPhotoPlacement() }),
                             template = ReceiptboothTemplate.ONE_SHOT,
                             design = request.receiptboothDesignTemplate,
+                            brandingName = request.receiptboothBrandName,
                             filter = request.receiptboothFilter,
                             printBrightness = request.receiptPrintBrightness,
                             printDarkness = request.receiptPrintDarkness,
@@ -14495,6 +14570,7 @@ class MainActivity : ComponentActivity() {
                         backgroundInFront = request.receiptboothCustomBackgroundInFront,
                         adminStickers = request.receiptboothCustomStickers,
                         templateTextOverrides = request.receiptboothTemplateTextOverrides,
+                        brandingName = request.receiptboothBrandName,
                         filter = request.receiptboothFilter,
                         printBrightness = request.receiptPrintBrightness,
                         printDarkness = request.receiptPrintDarkness,
@@ -14509,6 +14585,7 @@ class MainActivity : ComponentActivity() {
                         photoPlacements = request.receiptboothPhotoPlacements,
                         template = request.receiptboothTemplate,
                         design = request.receiptboothDesignTemplate,
+                        brandingName = request.receiptboothBrandName,
                         filter = request.receiptboothFilter,
                         printBrightness = request.receiptPrintBrightness,
                         printDarkness = request.receiptPrintDarkness,
@@ -18914,6 +18991,7 @@ class MainActivity : ComponentActivity() {
         const val PREF_ADMIN_RECOVERY_HASH = "admin_recovery_hash"
         const val PREF_ADMIN_RECOVERY_PENDING_CODE = "admin_recovery_pending_code"
         const val PREF_LANDING_BUSINESS_NAME = "landing_business_name"
+        const val PREF_RECEIPTBOOTH_USE_BRANDING_NAME = "receiptbooth_use_branding_name"
         const val PREF_LANDING_TAGLINE = "landing_tagline"
         const val PREF_LANDING_BUSINESS_NAME_COLOR = "landing_business_name_color"
         const val PREF_LANDING_TAGLINE_COLOR = "landing_tagline_color"
