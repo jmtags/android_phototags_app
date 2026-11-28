@@ -1,7 +1,5 @@
 package com.phototags
 
-import java.util.Locale
-
 /** Only the baked PhotoTags labels are replaced; artwork and Admin edits stay intact. */
 internal object ReceiptTemplateBranding {
     enum class Style { SANS_BOLD, SERIF_BOLD, MONO_BOLD }
@@ -16,17 +14,10 @@ internal object ReceiptTemplateBranding {
         val style: Style = Style.SANS_BOLD,
     )
 
-    private val token = Regex("\\bphototags\\b", RegexOption.IGNORE_CASE)
-
     fun companyName(enabled: Boolean, businessName: String): String? =
-        businessName.replace(Regex("\\s+"), " ").trim().takeIf { enabled && it.isNotEmpty() }
+        TemplateBrandingText.companyName(enabled, businessName)
 
-    fun text(original: String, companyName: String?): String {
-        if (companyName.isNullOrBlank()) return original
-        return token.replace(original) { match ->
-            if (match.value == match.value.uppercase(Locale.ROOT)) companyName.uppercase(Locale.ROOT) else companyName
-        }
-    }
+    fun text(original: String, companyName: String?): String = TemplateBrandingText.replace(original, companyName)
 
     // Normalized bounds exclude photo frames, nearby rules, and decorative artwork.
     val regions: Map<String, List<Region>> = mapOf(

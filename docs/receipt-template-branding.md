@@ -16,6 +16,7 @@ Existing Admin template text overrides are retained. An override without the wor
 
 - `MainActivity.kt`: branding switch, preference persistence, Admin settings snapshots, immutable print/export branding value, template thumbnails and rendering.
 - `ReceiptTemplateBranding.kt`: local name resolution, literal/case-aware replacement, and per-template label bounds/styles.
+- From 0.2.117, name resolution and literal replacement delegate to `TemplateBrandingText.kt`, shared with Newspaper Booth. Receipt rendering and its independent switch are unchanged.
 - `ReceiptTemplateBrandingTest.kt`: default/blank behavior, credits, manual overrides, literal punctuation/Unicode/long names, and coverage/photo separation for every built-in design.
 
 ## Device acceptance check

@@ -7,10 +7,10 @@ import java.util.Base64
 internal object NewspaperDesignPreview {
     private fun quote(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
     private fun box(f: NewspaperLayout.Frame) = "[${f.left},${f.top},${f.right},${f.bottom}]"
-    fun export(zodiac: NewspaperZodiac? = null) {
+    fun export(zodiac: NewspaperZodiac? = null, brandingName: String? = null) {
         val pages = NewspaperTemplate.entries.flatMap { template ->
             (1..4).map { count ->
-                val elements = NewspaperPageDesign.elements(template, count, "NOVEMBER 25, 2026", zodiac).map { e ->
+                val elements = NewspaperPageDesign.elements(template, count, "NOVEMBER 25, 2026", zodiac, brandingName).map { e ->
                     when (e) {
                         is NewspaperPageDesign.Text -> "[\"text\",${quote(e.value)},${e.x},${e.baseline},${e.width},${e.size},${quote(e.font.name)},${e.centered}]"
                         is NewspaperPageDesign.Paragraph -> "[\"paragraph\",${quote(e.value)},${box(e.box)},${e.size}]"
@@ -29,7 +29,8 @@ internal object NewspaperDesignPreview {
             val png = File("src/main/res/drawable-nodpi/${template.assetName}").readBytes()
             quote(template.name) + ":" + quote("data:image/png;base64," + Base64.getEncoder().encodeToString(png))
         }
-        val file = File("build/reports/newspaper/${if (zodiac == null) "a4-layouts" else "zodiac-${zodiac.name.lowercase()}"}.html").apply { parentFile.mkdirs() }
+        val suffix = if (brandingName == null) "" else "-branded"
+        val file = File("build/reports/newspaper/${if (zodiac == null) "a4-layouts" else "zodiac-${zodiac.name.lowercase()}"}$suffix.html").apply { parentFile.mkdirs() }
         file.writeText("""<!doctype html><meta charset="utf-8"><title>PhotoTags A4 design review</title>
 <style>body{margin:20px;background:#ccc;font:16px Arial}.gallery{display:grid;grid-template-columns:repeat(4,620px);gap:20px}.page h3{margin:8px 0}canvas{display:block;background:white;width:620px}body.focus .gallery{display:block}body.focus canvas{width:1000px}</style>
 <div class="gallery"></div><pre id="checks"></pre><script>

@@ -792,6 +792,7 @@ class MainActivity : ComponentActivity() {
         val idPhotoShowGallerySelect: Boolean,
         val landingBusinessName: String,
         val receiptboothUseBrandingName: Boolean,
+        val newspaperUseBrandingName: Boolean,
         val landingTagline: String,
         val landingBusinessNameColor: Int,
         val landingTaglineColor: Int,
@@ -898,6 +899,7 @@ class MainActivity : ComponentActivity() {
         val newspaperFrameCount: Int,
         val newspaperTemplate: NewspaperTemplate,
         val newspaperZodiac: NewspaperZodiac?,
+        val newspaperBrandName: String?,
     )
 
     private lateinit var printerManager: UsbPrinterManager
@@ -1020,6 +1022,7 @@ class MainActivity : ComponentActivity() {
     private var idPhotoShowGallerySelect = true
     private var landingBusinessName = ""
     private var receiptboothUseBrandingName = false
+    private var newspaperUseBrandingName = false
     private var landingTagline = ""
     private var landingBusinessNameColor = DEFAULT_LANDING_BUSINESS_NAME_COLOR
     private var landingTaglineColor = DEFAULT_LANDING_TAGLINE_COLOR
@@ -2626,6 +2629,7 @@ class MainActivity : ComponentActivity() {
         idPhotoShowGallerySelect = idPhotoShowGallerySelect,
         landingBusinessName = landingBusinessName,
         receiptboothUseBrandingName = receiptboothUseBrandingName,
+        newspaperUseBrandingName = newspaperUseBrandingName,
         landingTagline = landingTagline,
         landingBusinessNameColor = landingBusinessNameColor,
         landingTaglineColor = landingTaglineColor,
@@ -2695,6 +2699,7 @@ class MainActivity : ComponentActivity() {
         idPhotoShowGallerySelect = settings.idPhotoShowGallerySelect
         landingBusinessName = settings.landingBusinessName
         receiptboothUseBrandingName = settings.receiptboothUseBrandingName
+        newspaperUseBrandingName = settings.newspaperUseBrandingName
         landingTagline = settings.landingTagline
         landingBusinessNameColor = settings.landingBusinessNameColor
         landingTaglineColor = settings.landingTaglineColor
@@ -2892,6 +2897,7 @@ class MainActivity : ComponentActivity() {
         idPhotoShowGallerySelect = preferences.getBoolean(PREF_ID_PHOTO_SHOW_GALLERY_SELECT, idPhotoShowGallerySelect)
         landingBusinessName = preferences.getString(PREF_LANDING_BUSINESS_NAME, landingBusinessName).orEmpty()
         receiptboothUseBrandingName = preferences.getBoolean(PREF_RECEIPTBOOTH_USE_BRANDING_NAME, false)
+        newspaperUseBrandingName = preferences.getBoolean(PREF_NEWSPAPER_USE_BRANDING_NAME, false)
         landingTagline = preferences.getString(PREF_LANDING_TAGLINE, landingTagline).orEmpty()
         landingBusinessNameColor = preferences.getInt(PREF_LANDING_BUSINESS_NAME_COLOR, landingBusinessNameColor)
         landingTaglineColor = preferences.getInt(PREF_LANDING_TAGLINE_COLOR, landingTaglineColor)
@@ -3010,6 +3016,7 @@ class MainActivity : ComponentActivity() {
             .putBoolean(PREF_ID_PHOTO_SHOW_GALLERY_SELECT, idPhotoShowGallerySelect)
             .putString(PREF_LANDING_BUSINESS_NAME, landingBusinessName)
             .putBoolean(PREF_RECEIPTBOOTH_USE_BRANDING_NAME, receiptboothUseBrandingName)
+            .putBoolean(PREF_NEWSPAPER_USE_BRANDING_NAME, newspaperUseBrandingName)
             .putString(PREF_LANDING_TAGLINE, landingTagline)
             .putInt(PREF_LANDING_BUSINESS_NAME_COLOR, landingBusinessNameColor)
             .putInt(PREF_LANDING_TAGLINE_COLOR, landingTaglineColor)
@@ -5686,6 +5693,12 @@ class MainActivity : ComponentActivity() {
             "Replace PhotoTags labels and credits with the Business name above, keeping each template's text style. A blank name keeps the original wording.",
             receiptboothUseBrandingName,
         ) { enabled -> receiptboothUseBrandingName = enabled })
+        column.addView(sectionHint("NEWSPAPER BOOTH TEMPLATES"))
+        column.addView(switchRow(
+            "Use business name on newspaper templates",
+            "Replace PhotoTags mastheads, labels and credits with the Business name above, keeping the newspaper text style. A blank name keeps the original wording.",
+            newspaperUseBrandingName,
+        ) { enabled -> newspaperUseBrandingName = enabled })
         column.addView(sectionHint("LANDING TEXT COLORS"))
         column.addView(landingTextColorSelector(
             title = "Business name color",
@@ -7985,8 +7998,11 @@ class MainActivity : ComponentActivity() {
             post { scrollTo(NewspaperTemplate.entries.indexOf(selected) * dp(164), 0) }
         }
 
+    private fun newspaperBrandName(): String? =
+        TemplateBrandingText.companyName(newspaperUseBrandingName, landingBusinessName)
+
     private fun createNewspaperSample(count: Int, width: Int, template: NewspaperTemplate = NewspaperTemplate.DAILY_MOMENT,
-                                      zodiac: NewspaperZodiac? = null): Bitmap {
+                                      zodiac: NewspaperZodiac? = null, brandingName: String? = newspaperBrandName()): Bitmap {
         val placeholders = (1..count).map { index ->
             Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.rgb(234, 230, 222))
@@ -7996,7 +8012,7 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
-        try { return NewspaperComposer.compose(resources, placeholders, count, emptyList(), width, template, zodiac) }
+        try { return NewspaperComposer.compose(resources, placeholders, count, emptyList(), width, template, zodiac, brandingName) }
         finally { placeholders.forEach(Bitmap::recycle) }
     }
 
@@ -8128,9 +8144,10 @@ class MainActivity : ComponentActivity() {
 
     private fun buildNewspaperDecorateScreen(): View {
         layoutPreviewBitmap?.recycle()
+        val brandingName = newspaperBrandName()
         var rendered: Bitmap? = null
         val renderPhotos: (List<ReceiptPhotoPlacement>) -> Bitmap = { placements ->
-            NewspaperComposer.compose(resources, boothPreviewBitmaps, newspaperFrameCount, placements, 800, newspaperTemplate, newspaperZodiac).also {
+            NewspaperComposer.compose(resources, boothPreviewBitmaps, newspaperFrameCount, placements, 800, newspaperTemplate, newspaperZodiac, brandingName).also {
                 rendered?.recycle()
                 rendered = it
             }
@@ -8299,7 +8316,8 @@ class MainActivity : ComponentActivity() {
         printPreparationExecutor.execute {
             var page: Bitmap? = null
             try {
-                page = createNewspaperSample(template.defaultFrameCount, NewspaperLayout.WIDTH, template)
+                page = createNewspaperSample(template.defaultFrameCount, NewspaperLayout.WIDTH, template,
+                    brandingName = TemplateBrandingText.companyName(settings.newspaperUseBrandingName, settings.landingBusinessName))
                 val observer = PrintJobObserver(
                     onStarted = { runOnUiThread { updatePrinterStatus("Sending A4 newspaper test", STATUS_WAITING) } },
                     onResult = { result -> runOnUiThread {
@@ -12783,6 +12801,7 @@ class MainActivity : ComponentActivity() {
             newspaperFrameCount = newspaperFrameCount,
             newspaperTemplate = newspaperTemplate,
             newspaperZodiac = newspaperZodiac,
+            newspaperBrandName = newspaperBrandName(),
         )
         awaitingPhotoPrint = true
         printJobSubmitted = false
@@ -14610,7 +14629,7 @@ class MainActivity : ComponentActivity() {
                     sources += decodeBitmap(uri, 1400, 1400) ?: error("A newspaper photo could not be opened")
                 }
                 val page = NewspaperComposer.compose(resources, sources, request.newspaperFrameCount, request.receiptboothPhotoPlacements,
-                    template = request.newspaperTemplate, zodiac = request.newspaperZodiac)
+                    template = request.newspaperTemplate, zodiac = request.newspaperZodiac, brandingName = request.newspaperBrandName)
                 try {
                     drawPhotoboothDecorations(page, request.photoboothSignatureStrokes, request.photoboothStickers)
                     if (request.imageMode == CanonBjRaster3TestJob.ImageMode.BLACK_AND_WHITE) NewspaperMonochrome.applyTo(page)
@@ -18992,6 +19011,7 @@ class MainActivity : ComponentActivity() {
         const val PREF_ADMIN_RECOVERY_PENDING_CODE = "admin_recovery_pending_code"
         const val PREF_LANDING_BUSINESS_NAME = "landing_business_name"
         const val PREF_RECEIPTBOOTH_USE_BRANDING_NAME = "receiptbooth_use_branding_name"
+        const val PREF_NEWSPAPER_USE_BRANDING_NAME = "newspaper_use_branding_name"
         const val PREF_LANDING_TAGLINE = "landing_tagline"
         const val PREF_LANDING_BUSINESS_NAME_COLOR = "landing_business_name_color"
         const val PREF_LANDING_TAGLINE_COLOR = "landing_tagline_color"

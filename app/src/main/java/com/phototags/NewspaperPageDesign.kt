@@ -16,7 +16,7 @@ internal object NewspaperPageDesign {
     data class ZodiacIcon(val animal: NewspaperZodiac, val box: NewspaperLayout.Frame) : Element
 
     fun elements(template: NewspaperTemplate, count: Int, date: String,
-                 zodiac: NewspaperZodiac? = null): List<Element> {
+                 zodiac: NewspaperZodiac? = null, brandingName: String? = null): List<Element> {
         require(count in template.frameCounts)
         val out = mutableListOf<Element>()
         fun text(value: String, y: Float, size: Float = 42f, font: Font = Font.SERIF,
@@ -155,6 +155,26 @@ internal object NewspaperPageDesign {
         text(template.displayName.uppercase(), 3400f, 28f, Font.BOLD, width = 1030f)
         text("$count FRAME${if (count == 1) "" else "S"} · PRINTED WITH PHOTOTAGS · KEEP THE STORY", 3400f,
             28f, Font.SANS, x = 1190f, width = 1162f, center = true)
-        return out
+        if (brandingName.isNullOrBlank()) return out
+        return out.map { element ->
+            when (element) {
+                is Text -> element.copy(value = TemplateBrandingText.replace(element.value, brandingName))
+                is Masthead -> {
+                    // These two mastheads contain baked PhotoTags lettering. Keep their
+                    // reserved area and use the existing newspaper bold-serif text style.
+                    val original = when (element.template) {
+                        NewspaperTemplate.FRONT_PAGE -> "The PhotoTags Times"
+                        NewspaperTemplate.EVERYDAY_ICON -> "PHOTOTAGS"
+                        else -> null
+                    }
+                    if (original == null) element else Text(
+                        TemplateBrandingText.replace(original, brandingName), element.box.left,
+                        element.box.top + element.box.height * .78f, element.box.width,
+                        element.box.height * .72f, Font.BOLD, centered = true,
+                    )
+                }
+                else -> element
+            }
+        }
     }
 }

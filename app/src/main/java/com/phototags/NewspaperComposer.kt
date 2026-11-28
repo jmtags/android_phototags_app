@@ -13,7 +13,7 @@ internal object NewspaperComposer {
     fun compose(resources: Resources, photos: List<Bitmap>, count: Int,
                 placements: List<ReceiptPhotoPlacement>, width: Int = NewspaperLayout.WIDTH,
                 template: NewspaperTemplate = NewspaperTemplate.DAILY_MOMENT,
-                zodiac: NewspaperZodiac? = null): Bitmap {
+                zodiac: NewspaperZodiac? = null, brandingName: String? = null): Bitmap {
         require(photos.size == count && count in template.frameCounts)
         val height = (width * NewspaperLayout.HEIGHT.toFloat() / NewspaperLayout.WIDTH).roundToInt()
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -23,7 +23,7 @@ internal object NewspaperComposer {
             canvas.scale(width.toFloat() / NewspaperLayout.WIDTH, height.toFloat() / NewspaperLayout.HEIGHT)
             val date = SimpleDateFormat("MMMM d, yyyy", Locale.US).format(Date()).uppercase(Locale.US)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            for (element in NewspaperPageDesign.elements(template, count, date, zodiac)) {
+            for (element in NewspaperPageDesign.elements(template, count, date, zodiac, brandingName)) {
                 paint.reset()
                 paint.isAntiAlias = true
                 paint.isFilterBitmap = true
