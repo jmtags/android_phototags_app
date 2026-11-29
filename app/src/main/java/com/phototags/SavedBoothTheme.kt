@@ -15,7 +15,7 @@ data class SavedBoothTheme(
     val visible: Boolean = true,
     val layout: Map<String, String>,
 ) {
-    enum class Mode { PHOTOBOOTH, RECEIPTBOOTH }
+    enum class Mode { PHOTOBOOTH, RECEIPTBOOTH, NEWSPAPER }
     val label: String get() = if (event.isBlank()) name else "$event • $name"
 }
 

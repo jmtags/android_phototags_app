@@ -2,6 +2,8 @@
 
 PhotoTags Android 0.2.118 adds a device-local template library to Photobooth and Receipt Booth. Each mode has its own collection. The existing Admin working layout and built-in templates remain available.
 
+Version 0.2.119 extends the library to Newspaper Booth through **Admin > Newspaper Layout**. See the [Newspaper Layout editor guide](newspaper-layout-editor.md) for its A4 frame and wording controls. Newspaper layouts do not require a Lock to Admin template toggle; visible saved entries appear alongside the built-in newspaper designs.
+
 ## Create and publish a template
 
 1. Open Admin and the mode's Layout editor. Under **Saved event templates**, choose **New blank template**, or continue using the current layout. To preserve the existing Admin design in the library, save it before starting a blank one.

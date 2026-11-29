@@ -167,6 +167,7 @@ class MainActivity : ComponentActivity() {
         BRANDING("Branding"),
         LAYOUT("Photobooth Layout"),
         RECEIPT_LAYOUT("Receipt Layout"),
+        NEWSPAPER_LAYOUT("Newspaper Layout"),
         PRINT("Print"),
         COIN_READER("Coin Reader"),
         SECURITY("Security"),
@@ -766,6 +767,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private data class PrintSettings(
+        val newspaperAdminLayout: NewspaperAdminLayout,
         val savedBoothThemes: List<SavedBoothTheme>,
         val kioskMode: KioskMode,
         val activePrinter: ActivePrinter,
@@ -901,6 +903,7 @@ class MainActivity : ComponentActivity() {
         val newspaperTemplate: NewspaperTemplate,
         val newspaperZodiac: NewspaperZodiac?,
         val newspaperBrandName: String?,
+        val newspaperCustomLayout: NewspaperAdminLayout?,
     )
 
     private lateinit var printerManager: UsbPrinterManager
@@ -1043,6 +1046,9 @@ class MainActivity : ComponentActivity() {
     private var visibleBoothTemplates: Set<PhotoLayoutComposer.BoothTemplate> = PhotoLayoutComposer.BoothTemplate.entries.toSet()
     private var photoboothSignaturePenColor = Color.WHITE
     private var newspaperTemplate = NewspaperTemplate.DAILY_MOMENT
+    private var newspaperAdminLayout = NewspaperAdminLayout.create()
+    private var newspaperSelectedLayout: NewspaperAdminLayout? = null
+    private var newspaperLayoutTextExpanded = false
     private var newspaperDefaultTemplate = NewspaperTemplate.DAILY_MOMENT
     private var newspaperFrameCount = 4
     // Retain only the sign for this session. Birth dates never enter app state or print requests.
@@ -2079,7 +2085,7 @@ class MainActivity : ComponentActivity() {
         if (screenState == ScreenState.QR_PAYMENT) { cancelQrPayment(); return }
         if (isBusy) return
         if (!isAdmin && !preserveSnapshot) {
-            restoreCustomerThemes()
+            restoreCustomerThemes(preserveNewspaperSelection = true)
             editingThemeIds.clear()
             adminSnapshot = capturePrintSettings()
             adminModeMenuSnapshot = captureModeMenuSettings()
@@ -2612,6 +2618,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun capturePrintSettings() = PrintSettings(
+        newspaperAdminLayout = newspaperAdminLayout,
         savedBoothThemes = savedBoothThemes.toList(),
         kioskMode = kioskMode,
         activePrinter = activePrinter,
@@ -2677,6 +2684,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private fun applyPrintSettings(settings: PrintSettings) {
+        newspaperAdminLayout = settings.newspaperAdminLayout
         savedBoothThemes = settings.savedBoothThemes.toList()
         kioskMode = settings.kioskMode
         activePrinter = settings.activePrinter
@@ -2847,6 +2855,10 @@ class MainActivity : ComponentActivity() {
 
     private fun loadPrintSettings() {
         val preferences = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        newspaperAdminLayout = runCatching {
+            val saved = SavedBoothThemes.decode(preferences.getString("newspaper_admin_layout_v1", null)).singleOrNull()
+            if (saved == null) NewspaperAdminLayout.create() else NewspaperAdminLayout.fromFields(saved.layout)
+        }.getOrElse { NewspaperAdminLayout.create() }
         savedBoothThemes = runCatching {
             SavedBoothThemes.decode(preferences.getString("saved_booth_themes_v1", null))
         }.getOrElse {
@@ -3013,6 +3025,10 @@ class MainActivity : ComponentActivity() {
         modePrinterProfiles[kioskMode] = captureModePrinterSettings()
         getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
             .putString(PREF_NEWSPAPER_DEFAULT_TEMPLATE, newspaperDefaultTemplate.name)
+            .putString("newspaper_admin_layout_v1", SavedBoothThemes.encode(listOf(SavedBoothTheme(
+                "newspaper-working", "Newspaper working layout", "", SavedBoothTheme.Mode.NEWSPAPER,
+                layout = newspaperAdminLayout.toFields(),
+            ))))
             .putString(PREF_KIOSK_MODE, kioskMode.name)
             .putStringSet(PREF_VISIBLE_CUSTOMER_MODES, visibleCustomerModes.map { it.name }.toSet())
             .putString(PREF_MODE_PRINTER_PROFILES, JSONObject().apply {
@@ -4778,6 +4794,7 @@ class MainActivity : ComponentActivity() {
                 AdminTab.BRANDING -> buildAdminBrandingPanel()
                 AdminTab.LAYOUT -> buildAdminLayoutPanel()
                 AdminTab.RECEIPT_LAYOUT -> buildAdminReceiptLayoutPanel()
+                AdminTab.NEWSPAPER_LAYOUT -> buildAdminNewspaperLayoutPanel()
                 AdminTab.PRINT -> buildAdminPrintPanel()
                 AdminTab.COIN_READER -> buildAdminCoinReaderPanel()
                 AdminTab.SECURITY -> buildAdminSecurityPanel()
@@ -5964,6 +5981,103 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
+    private fun buildAdminNewspaperLayoutPanel(): View = screenColumn().apply {
+        addView(sectionHint("A4 NEWSPAPER LAYOUT"))
+        addView(optionDescription("Start from a newspaper design, choose 1 to 4 photos, arrange the photo windows, and edit its wording. The zodiac, date, and signature areas stay in place."))
+        addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.NEWSPAPER))
+        addView(sectionHint("STARTING DESIGN"))
+        addView(newspaperTemplateChoices(newspaperAdminLayout.template) { template ->
+            newspaperAdminLayout = NewspaperAdminLayout.create(template, newspaperAdminLayout.count)
+            refreshAdminScreen()
+        })
+        addView(sectionHint("PHOTO FRAMES"))
+        addView(segmentedControl((1..4).toList(), newspaperAdminLayout.count, label = { "$it" }) { count ->
+            newspaperAdminLayout = newspaperAdminLayout.withCount(count)
+            refreshAdminScreen()
+        })
+        val layout = newspaperAdminLayout
+        val page = createNewspaperSample(layout.count, 800, layout.template, customLayout = layout, includePhotos = false)
+        val editor = NewspaperLayoutEditorView(this@MainActivity, page, layout, COLOR_CAMERA, newspaperBrandName()) { changed ->
+            // A drag must preserve wording entered since this editor view was built.
+            newspaperAdminLayout = newspaperAdminLayout.copy(frames = changed.frames)
+        }
+        addView(editor, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(600)).apply {
+            topMargin = dp(10); bottomMargin = dp(10)
+        })
+        addView(optionDescription("Drag a photo window to move it. Drag its lower-right corner to resize. Frames cannot overlap each other, the story columns, or the zodiac and signature area."))
+        addView(Button(this@MainActivity).apply {
+            text = "Reset photo positions"
+            styleSecondaryButton(this, COLOR_ACCENT)
+            setOnClickListener {
+                newspaperAdminLayout = newspaperAdminLayout.copy(frames = NewspaperLayout.frames(
+                    newspaperAdminLayout.count, newspaperAdminLayout.template))
+                refreshAdminScreen()
+            }
+        })
+        addView(collapsibleAdminSectionHeader("NEWSPAPER WORDING", newspaperLayoutTextExpanded) {
+            newspaperLayoutTextExpanded = !newspaperLayoutTextExpanded
+            refreshAdminScreen()
+        })
+        if (newspaperLayoutTextExpanded) {
+            addView(optionDescription("Edit titles, captions and story columns. Blank wording removes that line. Text changes are saved with the layout; Update preview refreshes the page above."))
+            layout.fields().forEach { field ->
+                addView(TextView(this@MainActivity).apply {
+                    text = field.label
+                    textSize = 13f
+                    setTextColor(COLOR_MUTED)
+                    setPadding(0, dp(10), 0, dp(5))
+                })
+                addView(EditText(this@MainActivity).apply {
+                    setText(layout.wording[field.key] ?: field.original)
+                    textSize = 14f
+                    setTextColor(COLOR_TEXT)
+                    setSingleLine(!field.multiline)
+                    if (field.multiline) { minLines = 3; maxLines = 8 }
+                    filters = arrayOf(InputFilter.LengthFilter(field.maxLength))
+                    background = roundedDrawable(COLOR_PANEL, 8, COLOR_BORDER)
+                    setPadding(dp(12), dp(9), dp(12), dp(9))
+                    addTextChangedListener(object : TextWatcher {
+                        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                        override fun afterTextChanged(s: Editable?) {
+                            newspaperAdminLayout = newspaperAdminLayout.withText(field.key, s?.toString().orEmpty())
+                        }
+                    })
+                })
+            }
+            addView(Button(this@MainActivity).apply {
+                text = "Update preview"
+                styleSecondaryButton(this, COLOR_ACCENT)
+                setOnClickListener { refreshAdminScreen() }
+            })
+        }
+        addView(Button(this@MainActivity).apply {
+            text = "Preview finished A4 layout"
+            styleActionButton(this, COLOR_PRINT)
+            setOnClickListener {
+                val current = newspaperAdminLayout
+                val sample = createNewspaperSample(current.count, 1000, current.template, customLayout = current)
+                val image = ImageView(this@MainActivity).apply {
+                    setImageBitmap(sample)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    adjustViewBounds = true
+                    contentDescription = "Finished A4 newspaper layout preview"
+                }
+                AlertDialog.Builder(this@MainActivity).setTitle("A4 newspaper preview")
+                    .setView(ScrollView(this@MainActivity).apply { addView(image) })
+                    .setPositiveButton("Close", null).create().apply {
+                        setOnDismissListener { image.setImageDrawable(null); sample.recycle() }
+                        show()
+                    }
+            }
+        })
+        if (kioskMode == KioskMode.NEWSPAPER) addView(Button(this@MainActivity).apply {
+            text = "Print this A4 layout"
+            styleSecondaryButton(this, COLOR_ACCENT)
+            setOnClickListener { printNewspaperAdminTest(newspaperAdminLayout) }
+        })
+    }
+
     private fun buildAdminReceiptLayoutPanel(): View {
         val column = screenColumn()
         column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.RECEIPTBOOTH))
@@ -6632,7 +6746,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun captureThemeLayout(mode: SavedBoothTheme.Mode): Map<String, String> =
-        if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) mapOf(
+        if (mode == SavedBoothTheme.Mode.NEWSPAPER) newspaperAdminLayout.toFields()
+        else if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) mapOf(
             "background" to customTemplateBackgroundUri.orEmpty(),
             "design" to customTemplateBackgroundTemplate?.name.orEmpty(),
             "frames" to encodeCustomTemplateFrames(customTemplateFrames),
@@ -6652,6 +6767,10 @@ class MainActivity : ComponentActivity() {
         )
 
     private fun applyThemeLayout(mode: SavedBoothTheme.Mode, layout: Map<String, String>) {
+        if (mode == SavedBoothTheme.Mode.NEWSPAPER) {
+            newspaperAdminLayout = NewspaperAdminLayout.fromFields(layout)
+            return
+        }
         if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) {
             customTemplateBackgroundUri = layout["background"]?.takeIf { it.isNotBlank() }
             customTemplateBackgroundTemplate = PhotoLayoutComposer.BoothTemplate.entries.firstOrNull { it.name == layout["design"] }
@@ -6677,11 +6796,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreCustomerTheme(mode: SavedBoothTheme.Mode) {
+        if (mode == SavedBoothTheme.Mode.NEWSPAPER) newspaperSelectedLayout = null
         themeSessionDrafts.remove(mode)?.let { applyThemeLayout(mode, it) }
         selectedThemeIds.remove(mode)
     }
 
-    private fun restoreCustomerThemes() = SavedBoothTheme.Mode.entries.forEach(::restoreCustomerTheme)
+    private fun restoreCustomerThemes(preserveNewspaperSelection: Boolean = false) =
+        SavedBoothTheme.Mode.entries
+            .filterNot { preserveNewspaperSelection && it == SavedBoothTheme.Mode.NEWSPAPER }
+            .forEach(::restoreCustomerTheme)
 
     private fun receiptboothUsesCustomTemplate() = receiptboothLockAdminTemplate ||
         selectedThemeIds.containsKey(SavedBoothTheme.Mode.RECEIPTBOOTH)
@@ -6694,6 +6817,22 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun chooseSavedTheme(theme: SavedBoothTheme, targetStep: Int) {
+        if (theme.mode == SavedBoothTheme.Mode.NEWSPAPER) {
+            val layout = runCatching { NewspaperAdminLayout.fromFields(theme.layout) }.getOrElse {
+                showStatusMessage("This newspaper layout could not be opened. Choose another template.", true)
+                return
+            }
+            if (selectedThemeIds[theme.mode] != theme.id) {
+                newspaperSelectedLayout = layout
+                newspaperTemplate = layout.template
+                newspaperFrameCount = layout.count
+                selectedThemeIds[theme.mode] = theme.id
+                clearBoothPhotos()
+                clearThemeDecorations()
+            }
+            showStep(targetStep)
+            return
+        }
         if (selectedThemeIds[theme.mode] != theme.id) {
             themeSessionDrafts.putIfAbsent(theme.mode, captureThemeLayout(theme.mode))
             applyThemeLayout(theme.mode, theme.layout)
@@ -6714,7 +6853,9 @@ class MainActivity : ComponentActivity() {
     private fun buildSavedThemeAdminPanel(mode: SavedBoothTheme.Mode): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         addView(sectionHint("SAVED EVENT TEMPLATES"))
-        addView(optionDescription("Create a layout below, then save it as a named template. Turn off Lock to Admin template to let customers choose saved themes. Changes are kept when you save Admin settings."))
+        addView(optionDescription(if (mode == SavedBoothTheme.Mode.NEWSPAPER)
+            "Customize a newspaper design below, then save it as a named template. Visible layouts appear in the customer selection. Save Admin settings to keep your changes."
+            else "Create a layout below, then save it as a named template. Turn off Lock to Admin template to let customers choose saved themes. Changes are kept when you save Admin settings."))
         if (themeLibraryReadError) {
             addView(optionDescription("The saved library could not be read. It has been kept on this device. Other settings can still be saved."))
             return@apply
@@ -6724,7 +6865,7 @@ class MainActivity : ComponentActivity() {
             styleSecondaryButton(this, COLOR_ACCENT)
             setOnClickListener { run() }
         }
-        addView(action("New blank template") {
+        addView(action(if (mode == SavedBoothTheme.Mode.NEWSPAPER) "New newspaper layout" else "New blank template") {
             editingThemeIds.remove(mode)
             applyThemeLayout(mode, emptyMap())
             if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) {
@@ -6749,7 +6890,7 @@ class MainActivity : ComponentActivity() {
                         boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
                         selectedCustomTemplateFrame = 0
                         selectedCustomTemplateStickerIndex = -1
-                    } else {
+                    } else if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) {
                         selectedReceiptboothCustomFrame = 0
                         selectedReceiptboothCustomStickerIndex = -1
                         receiptboothUndoStack.clear()
@@ -6793,7 +6934,7 @@ class MainActivity : ComponentActivity() {
                 if (name.text.toString().isBlank()) { name.error = "Enter a template name"; return@setOnClickListener }
                 runCatching {
                     val layout = captureThemeLayout(mode).toMutableMap()
-                    layout["template"] = PhotoLayoutComposer.BoothTemplate.CUSTOM.name
+                    if (mode == SavedBoothTheme.Mode.PHOTOBOOTH) layout["template"] = PhotoLayoutComposer.BoothTemplate.CUSTOM.name
                     // Copy uploaded artwork into app storage so a theme survives removal of the source file.
                     layout["background"]?.takeIf { it.isNotBlank() }?.let { source ->
                         val directory = File(filesDir, "saved-theme-artwork").apply { mkdirs() }
@@ -6827,6 +6968,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun savedThemeThumbnail(theme: SavedBoothTheme): Bitmap? {
+        if (theme.mode == SavedBoothTheme.Mode.NEWSPAPER) return runCatching {
+            val layout = NewspaperAdminLayout.fromFields(theme.layout)
+            createNewspaperSample(layout.count, 160, layout.template, customLayout = layout)
+        }.getOrNull()
         val previous = captureThemeLayout(theme.mode)
         return try {
             applyThemeLayout(theme.mode, theme.layout)
@@ -8263,8 +8408,10 @@ class MainActivity : ComponentActivity() {
 
     private fun buildNewspaperTemplateScreen(): View {
         val column = screenColumn()
+        column.addView(savedThemeMenu(SavedBoothTheme.Mode.NEWSPAPER, PHOTO_STEP))
         column.addView(sectionHint("CHOOSE YOUR NEWSPAPER TEMPLATE"))
-        column.addView(newspaperTemplateChoices(newspaperTemplate) { template ->
+        column.addView(newspaperTemplateChoices(newspaperTemplate, showSelected = newspaperSelectedLayout == null) { template ->
+            restoreCustomerTheme(SavedBoothTheme.Mode.NEWSPAPER)
             newspaperTemplate = template
             newspaperFrameCount = template.defaultFrameCount
             clearBoothPhotos()
@@ -8273,7 +8420,7 @@ class MainActivity : ComponentActivity() {
         if (shouldUsePaymentGate()) {
             column.addView(optionDescription("A4 print: ${formatPhpCentavos(newspaperPrintPriceCentavos)}"))
         }
-        if (newspaperTemplate.frameCounts.size > 1) {
+        if (newspaperSelectedLayout == null && newspaperTemplate.frameCounts.size > 1) {
             column.addView(segmentedControl(newspaperTemplate.frameCounts, newspaperFrameCount,
                 label = { count -> "$count ${if (count == 1) "frame" else "frames"}" }) { count ->
                 newspaperFrameCount = count
@@ -8282,7 +8429,7 @@ class MainActivity : ComponentActivity() {
             })
         }
         layoutPreviewBitmap?.recycle()
-        layoutPreviewBitmap = createNewspaperSample(newspaperFrameCount, 800, newspaperTemplate)
+        layoutPreviewBitmap = createNewspaperSample(newspaperFrameCount, 800, newspaperTemplate, customLayout = newspaperSelectedLayout)
         column.addView(ImageView(this).apply {
             setImageBitmap(layoutPreviewBitmap)
             scaleType = ImageView.ScaleType.FIT_CENTER
@@ -8291,7 +8438,7 @@ class MainActivity : ComponentActivity() {
         return screenScroll(column)
     }
 
-    private fun newspaperTemplateChoices(selected: NewspaperTemplate, onSelected: (NewspaperTemplate) -> Unit): View =
+    private fun newspaperTemplateChoices(selected: NewspaperTemplate, showSelected: Boolean = true, onSelected: (NewspaperTemplate) -> Unit): View =
         HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = true
             addView(LinearLayout(this@MainActivity).apply {
@@ -8300,10 +8447,10 @@ class MainActivity : ComponentActivity() {
                     addView(LinearLayout(this@MainActivity).apply {
                         orientation = LinearLayout.VERTICAL
                         setPadding(dp(8), dp(8), dp(8), dp(8))
-                        background = roundedDrawable(if (selected == template) COLOR_SELECTED_SURFACE else COLOR_PANEL, 8,
-                            if (selected == template) COLOR_ACCENT else COLOR_BORDER)
-                        isSelected = selected == template
-                        contentDescription = "${template.displayName}, ${template.description}${if (selected == template) ", selected" else ""}"
+                        background = roundedDrawable(if (showSelected && selected == template) COLOR_SELECTED_SURFACE else COLOR_PANEL, 8,
+                            if (showSelected && selected == template) COLOR_ACCENT else COLOR_BORDER)
+                        isSelected = showSelected && selected == template
+                        contentDescription = "${template.displayName}, ${template.description}${if (showSelected && selected == template) ", selected" else ""}"
                         val sample = createNewspaperSample(template.defaultFrameCount, 300, template)
                         addView(object : ImageView(this@MainActivity) {
                             override fun onDetachedFromWindow() {
@@ -8334,7 +8481,8 @@ class MainActivity : ComponentActivity() {
         TemplateBrandingText.companyName(newspaperUseBrandingName, landingBusinessName)
 
     private fun createNewspaperSample(count: Int, width: Int, template: NewspaperTemplate = NewspaperTemplate.DAILY_MOMENT,
-                                      zodiac: NewspaperZodiac? = null, brandingName: String? = newspaperBrandName()): Bitmap {
+                                      zodiac: NewspaperZodiac? = null, brandingName: String? = newspaperBrandName(),
+                                      customLayout: NewspaperAdminLayout? = null, includePhotos: Boolean = true): Bitmap {
         val placeholders = (1..count).map { index ->
             Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply {
                 eraseColor(Color.rgb(234, 230, 222))
@@ -8344,7 +8492,7 @@ class MainActivity : ComponentActivity() {
                 })
             }
         }
-        try { return NewspaperComposer.compose(resources, placeholders, count, emptyList(), width, template, zodiac, brandingName) }
+        try { return NewspaperComposer.compose(resources, placeholders, count, emptyList(), width, template, zodiac, brandingName, customLayout, includePhotos) }
         finally { placeholders.forEach(Bitmap::recycle) }
     }
 
@@ -8477,9 +8625,10 @@ class MainActivity : ComponentActivity() {
     private fun buildNewspaperDecorateScreen(): View {
         layoutPreviewBitmap?.recycle()
         val brandingName = newspaperBrandName()
+        val customLayout = newspaperSelectedLayout
         var rendered: Bitmap? = null
         val renderPhotos: (List<ReceiptPhotoPlacement>) -> Bitmap = { placements ->
-            NewspaperComposer.compose(resources, boothPreviewBitmaps, newspaperFrameCount, placements, 800, newspaperTemplate, newspaperZodiac, brandingName).also {
+            NewspaperComposer.compose(resources, boothPreviewBitmaps, newspaperFrameCount, placements, 800, newspaperTemplate, newspaperZodiac, brandingName, customLayout).also {
                 rendered?.recycle()
                 rendered = it
             }
@@ -8490,7 +8639,7 @@ class MainActivity : ComponentActivity() {
             fitBitmapHeight = !isLandscapeUi(),
             monochromePreview = newspaperPhotoImageMode() == CanonBjRaster3TestJob.ImageMode.BLACK_AND_WHITE).apply {
             contentDescription = "Newspaper signature, cute icons and photo positioning editor"
-            receiptPhotoFrames = NewspaperLayout.frames(newspaperFrameCount, newspaperTemplate).map { frame ->
+            receiptPhotoFrames = (customLayout?.frames ?: NewspaperLayout.frames(newspaperFrameCount, newspaperTemplate)).map { frame ->
                 RectF(frame.left * preview.width / NewspaperLayout.WIDTH, frame.top * preview.height / NewspaperLayout.HEIGHT,
                     frame.right * preview.width / NewspaperLayout.WIDTH, frame.bottom * preview.height / NewspaperLayout.HEIGHT)
             }
@@ -8640,16 +8789,17 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
-    private fun printNewspaperAdminTest() {
+    private fun printNewspaperAdminTest(customLayout: NewspaperAdminLayout? = null) {
         if (isBusy || !ensureLicensedOrTrialAccess("print an A4 newspaper test")) return
         val settings = capturePrintSettings()
-        val template = newspaperDefaultTemplate
+        val template = customLayout?.template ?: newspaperDefaultTemplate
         setBusy(true, "Preparing A4")
         printPreparationExecutor.execute {
             var page: Bitmap? = null
             try {
-                page = createNewspaperSample(template.defaultFrameCount, NewspaperLayout.WIDTH, template,
-                    brandingName = TemplateBrandingText.companyName(settings.newspaperUseBrandingName, settings.landingBusinessName))
+                page = createNewspaperSample(customLayout?.count ?: template.defaultFrameCount, NewspaperLayout.WIDTH, template,
+                    brandingName = TemplateBrandingText.companyName(settings.newspaperUseBrandingName, settings.landingBusinessName),
+                    customLayout = customLayout)
                 val observer = PrintJobObserver(
                     onStarted = { runOnUiThread { updatePrinterStatus("Sending A4 newspaper test", STATUS_WAITING) } },
                     onResult = { result -> runOnUiThread {
@@ -13163,6 +13313,7 @@ class MainActivity : ComponentActivity() {
             newspaperTemplate = newspaperTemplate,
             newspaperZodiac = newspaperZodiac,
             newspaperBrandName = newspaperBrandName(),
+            newspaperCustomLayout = newspaperSelectedLayout,
         )
         awaitingPhotoPrint = true
         printJobSubmitted = false
@@ -14990,7 +15141,8 @@ class MainActivity : ComponentActivity() {
                     sources += decodeBitmap(uri, 1400, 1400) ?: error("A newspaper photo could not be opened")
                 }
                 val page = NewspaperComposer.compose(resources, sources, request.newspaperFrameCount, request.receiptboothPhotoPlacements,
-                    template = request.newspaperTemplate, zodiac = request.newspaperZodiac, brandingName = request.newspaperBrandName)
+                    template = request.newspaperTemplate, zodiac = request.newspaperZodiac, brandingName = request.newspaperBrandName,
+                    customLayout = request.newspaperCustomLayout)
                 try {
                     drawPhotoboothDecorations(page, request.photoboothSignatureStrokes, request.photoboothStickers)
                     if (request.imageMode == CanonBjRaster3TestJob.ImageMode.BLACK_AND_WHITE) NewspaperMonochrome.applyTo(page)

@@ -13,8 +13,10 @@ internal object NewspaperComposer {
     fun compose(resources: Resources, photos: List<Bitmap>, count: Int,
                 placements: List<ReceiptPhotoPlacement>, width: Int = NewspaperLayout.WIDTH,
                 template: NewspaperTemplate = NewspaperTemplate.DAILY_MOMENT,
-                zodiac: NewspaperZodiac? = null, brandingName: String? = null): Bitmap {
+                zodiac: NewspaperZodiac? = null, brandingName: String? = null,
+                customLayout: NewspaperAdminLayout? = null, includePhotos: Boolean = true): Bitmap {
         require(photos.size == count && count in template.frameCounts)
+        require(customLayout == null || (customLayout.template == template && customLayout.count == count))
         val height = (width * NewspaperLayout.HEIGHT.toFloat() / NewspaperLayout.WIDTH).roundToInt()
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         try {
@@ -23,7 +25,9 @@ internal object NewspaperComposer {
             canvas.scale(width.toFloat() / NewspaperLayout.WIDTH, height.toFloat() / NewspaperLayout.HEIGHT)
             val date = SimpleDateFormat("MMMM d, yyyy", Locale.US).format(Date()).uppercase(Locale.US)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            for (element in NewspaperPageDesign.elements(template, count, date, zodiac, brandingName)) {
+            val elements = customLayout?.elements(date, zodiac, brandingName)
+                ?: NewspaperPageDesign.elements(template, count, date, zodiac, brandingName)
+            for (element in elements) {
                 paint.reset()
                 paint.isAntiAlias = true
                 paint.isFilterBitmap = true
@@ -60,6 +64,7 @@ internal object NewspaperComposer {
                         } finally { bitmap.recycle() }
                     }
                     is NewspaperPageDesign.Photo -> {
+                        if (!includePhotos) continue
                         val photo = photos[element.index]
                         val f = element.box
                         val bounds = ReceiptPhotoGeometry.bounds(photo.width, photo.height, f.width, f.height,
@@ -117,7 +122,7 @@ internal object NewspaperComposer {
         while (true) {
             paint.textSize = size
             lines = NewspaperTypesetting.wrap(paragraph.value, box.width) { paint.measureText(it) }
-            if (lines.size * size * 1.32f <= box.height || size <= 30f) break
+            if (lines.size * size * 1.32f <= box.height || size <= 18f) break
             size -= 1f
         }
         canvas.save()

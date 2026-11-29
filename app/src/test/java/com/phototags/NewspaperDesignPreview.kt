@@ -7,10 +7,13 @@ import java.util.Base64
 internal object NewspaperDesignPreview {
     private fun quote(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n") + "\""
     private fun box(f: NewspaperLayout.Frame) = "[${f.left},${f.top},${f.right},${f.bottom}]"
-    fun export(zodiac: NewspaperZodiac? = null, brandingName: String? = null) {
+    fun export(zodiac: NewspaperZodiac? = null, brandingName: String? = null,
+               customize: ((NewspaperAdminLayout) -> NewspaperAdminLayout)? = null) {
         val pages = NewspaperTemplate.entries.flatMap { template ->
             (1..4).map { count ->
-                val elements = NewspaperPageDesign.elements(template, count, "NOVEMBER 25, 2026", zodiac, brandingName).map { e ->
+                val design = if (customize == null) NewspaperPageDesign.elements(template, count, "NOVEMBER 25, 2026", zodiac, brandingName)
+                    else customize(NewspaperAdminLayout.create(template, count)).elements("NOVEMBER 25, 2026", zodiac, brandingName)
+                val elements = design.map { e ->
                     when (e) {
                         is NewspaperPageDesign.Text -> "[\"text\",${quote(e.value)},${e.x},${e.baseline},${e.width},${e.size},${quote(e.font.name)},${e.centered}]"
                         is NewspaperPageDesign.Paragraph -> "[\"paragraph\",${quote(e.value)},${box(e.box)},${e.size}]"
@@ -29,7 +32,7 @@ internal object NewspaperDesignPreview {
             val png = File("src/main/res/drawable-nodpi/${template.assetName}").readBytes()
             quote(template.name) + ":" + quote("data:image/png;base64," + Base64.getEncoder().encodeToString(png))
         }
-        val suffix = if (brandingName == null) "" else "-branded"
+        val suffix = (if (brandingName == null) "" else "-branded") + (if (customize == null) "" else "-custom")
         val file = File("build/reports/newspaper/${if (zodiac == null) "a4-layouts" else "zodiac-${zodiac.name.lowercase()}"}$suffix.html").apply { parentFile.mkdirs() }
         file.writeText("""<!doctype html><meta charset="utf-8"><title>PhotoTags A4 design review</title>
 <style>body{margin:20px;background:#ccc;font:16px Arial}.gallery{display:grid;grid-template-columns:repeat(4,620px);gap:20px}.page h3{margin:8px 0}canvas{display:block;background:white;width:620px}body.focus .gallery{display:block}body.focus canvas{width:1000px}</style>
@@ -47,7 +50,7 @@ for(const e of p.elements){ctx.save();ctx.fillStyle='#000';ctx.strokeStyle='#000
 switch(e[0]){
 case 'zodiac':{const b=e[2];ctx.translate(b[0],b[1]);ctx.scale((b[2]-b[0])/100,(b[3]-b[1])/100);ctx.lineWidth=3;ctx.lineCap='round';ctx.lineJoin='round';ctx.stroke(new Path2D(e[1]));break}
 case 'text':text(ctx,...e.slice(1));break;
-case 'paragraph':{const b=e[2],w=b[2]-b[0],h=b[3]-b[1];let size=e[3],lines;while(true){ctx.font=font(size,'SERIF');lines=wrap(ctx,e[1],w);if(lines.length*size*1.32<=h||size<=30)break;size--}if(lines.length*size*1.32>h)warnings.push(p.template+'/'+p.count+' paragraph overflow');ctx.beginPath();ctx.rect(b[0],b[1],w,h);ctx.clip();lines.forEach((line,i)=>ctx.fillText(line,b[0],b[1]+size+i*size*1.32));break}
+case 'paragraph':{const b=e[2],w=b[2]-b[0],h=b[3]-b[1];let size=e[3],lines;while(true){ctx.font=font(size,'SERIF');lines=wrap(ctx,e[1],w);if(lines.length*size*1.32<=h||size<=18)break;size--}if(lines.length*size*1.32>h)warnings.push(p.template+'/'+p.count+' paragraph overflow');ctx.beginPath();ctx.rect(b[0],b[1],w,h);ctx.clip();lines.forEach((line,i)=>ctx.fillText(line,b[0],b[1]+size+i*size*1.32));break}
 case 'rule':ctx.lineWidth=e[4];ctx.beginPath();ctx.moveTo(e[1],e[2]);ctx.lineTo(e[3],e[2]);ctx.stroke();break;
 case 'border':{const b=e[1];ctx.lineWidth=e[2];ctx.strokeRect(b[0],b[1],b[2]-b[0],b[3]-b[1]);break}
 case 'masthead':{const a=e[2],b=e[3];ctx.drawImage(images[e[1]],a[0],a[1],a[2]-a[0],a[3]-a[1],b[0],b[1],b[2]-b[0],b[3]-b[1]);break}
