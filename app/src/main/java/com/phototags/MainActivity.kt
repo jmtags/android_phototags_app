@@ -13320,6 +13320,10 @@ class MainActivity : ComponentActivity() {
         sessionPrintFailed = false
         resetPhotoDownloadState()
         val shouldUploadDownloadQr = downloadQrEnabledForCurrentMode()
+        // Snapshot ownership before background work begins.
+        val galleryIdentity = if (businessPairingState.status == "paired" && qrToken.exists()) {
+            GalleryUploadIdentity(businessPairingState.businessId, licenseDeviceId())
+        } else null
         val shouldSaveLocalPhoto = request.kioskMode == KioskMode.PHOTOBOOTH ||
             request.kioskMode == KioskMode.ID_PHOTO ||
             request.kioskMode == KioskMode.RECEIPTBOOTH || request.kioskMode == KioskMode.NEWSPAPER
@@ -13384,7 +13388,7 @@ class MainActivity : ComponentActivity() {
                     copyResult.onSuccess { copyBitmap ->
                         downloadBitmap = null
                         queueSessionDigitalCopy(copyBitmap, shouldSaveLocalPhoto, shouldUploadDownloadQr,
-                            gifSourceUris, preparedGif, downloadGeneration)
+                            gifSourceUris, preparedGif, downloadGeneration, galleryIdentity)
                     }.onFailure { error ->
                         reportDigitalCopyFailure(error, shouldUploadDownloadQr, downloadGeneration)
                     }
@@ -13529,6 +13533,7 @@ class MainActivity : ComponentActivity() {
         gifSourceUris: List<Uri>,
         preparedGif: Future<ByteArray>?,
         generation: Long,
+        galleryIdentity: GalleryUploadIdentity?,
     ) {
         try {
             photoDownloadExecutor.execute {
@@ -13539,7 +13544,15 @@ class MainActivity : ComponentActivity() {
                         runCatching { savePhotoLocally(jpegBytes) }
                             .onFailure { AppDebugLog.log("DOWNLOAD", "Could not save local photo; printing continues", it) }
                     }
-                    if (uploadDownloadQr) uploadPhotoDownload(jpegBytes, gifSourceUris, preparedGif, generation)
+                    if (uploadDownloadQr) {
+                        uploadPhotoDownload(jpegBytes, gifSourceUris, preparedGif, generation, galleryIdentity)
+                    } else if (galleryIdentity != null) {
+                        // Gallery work does not enable QR downloads or delay printing.
+                        runCatching {
+                            val info = requestPhotoDownloadUpload(false, galleryIdentity)
+                            uploadBytesToSignedUrl(info.signedUploadUrl, jpegBytes, PHOTO_DOWNLOAD_CONTENT_TYPE, "Business layout")
+                        }.onFailure { AppDebugLog.log("GALLERY", "Layout upload failed; local copy and printing continue", it) }
+                    }
                 } catch (error: Throwable) {
                     reportDigitalCopyFailure(error, uploadDownloadQr, generation)
                 } finally {
@@ -13640,17 +13653,26 @@ class MainActivity : ComponentActivity() {
         gifSourceUris: List<Uri>,
         preparedGif: Future<ByteArray>?,
         generation: Long,
+        galleryIdentity: GalleryUploadIdentity?,
     ) {
         photoDownloadExecutor.execute {
             val wantsGif = preparedGif != null && gifSourceUris.size >= 2
             AppDebugLog.log("DOWNLOAD", "Starting upload; GIF requested=$wantsGif, frames=${gifSourceUris.size}")
+            fun requestSlot(includeGif: Boolean): PhotoDownloadUploadInfo {
+                if (galleryIdentity != null) {
+                    runCatching { requestPhotoDownloadUpload(includeGif, galleryIdentity) }
+                        .onSuccess { return it }
+                        .onFailure { AppDebugLog.log("GALLERY", "Business association unavailable; preserving QR download", it) }
+                }
+                return requestPhotoDownloadUpload(includeGif)
+            }
             val primaryResult = runCatching {
                 val uploadInfo = if (wantsGif) {
-                    runCatching { requestPhotoDownloadUpload(includeGif = true) }
+                    runCatching { requestSlot(includeGif = true) }
                         .onFailure { AppDebugLog.log("DOWNLOAD", "GIF upload slot request failed; continuing with JPEG", it) }
-                        .getOrElse { requestPhotoDownloadUpload(includeGif = false) }
+                        .getOrElse { requestSlot(includeGif = false) }
                 } else {
-                    requestPhotoDownloadUpload(includeGif = false)
+                    requestSlot(includeGif = false)
                 }
                 uploadBytesToSignedUrl(
                     signedUploadUrl = uploadInfo.signedUploadUrl,
@@ -13727,8 +13749,12 @@ class MainActivity : ComponentActivity() {
         val expiresAt: String,
     )
 
-    private fun requestPhotoDownloadUpload(includeGif: Boolean): PhotoDownloadUploadInfo {
+    private data class GalleryUploadIdentity(val businessId: String, val deviceId: String)
+
+    private fun requestPhotoDownloadUpload(includeGif: Boolean, galleryIdentity: GalleryUploadIdentity? = null): PhotoDownloadUploadInfo {
+        val galleryToken = galleryIdentity?.let { qrToken.load(it.businessId, it.deviceId) }
         val connection = (URL(PHOTO_DOWNLOAD_UPLOAD_ENDPOINT).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = false
             requestMethod = "POST"
             connectTimeout = PHOTO_DOWNLOAD_CONNECT_TIMEOUT_MS
             readTimeout = PHOTO_DOWNLOAD_READ_TIMEOUT_MS
@@ -13736,9 +13762,11 @@ class MainActivity : ComponentActivity() {
             setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Accept", "application/json")
         }
+        if (galleryToken != null) connection.setRequestProperty("Authorization", "Bearer $galleryToken")
         val requestBody = JSONObject()
             .put("contentType", PHOTO_DOWNLOAD_CONTENT_TYPE)
             .put("includeGif", includeGif)
+            .apply { if (galleryIdentity != null) put("deviceId", galleryIdentity.deviceId) }
             .toString()
             .toByteArray(Charsets.UTF_8)
         try {
@@ -19869,7 +19897,7 @@ Information We Collect
 The website may collect basic analytics such as page visits, APK downloads, approximate location from Vercel request headers, browser user agent, referrer, customer review name, rating, and review text. QR photo downloads store temporary photo file paths, short codes, expiry times, and download counts.
 
 Temporary Photo Downloads
-Finished photobooth photos uploaded for QR download are stored in a private Supabase Storage bucket and are intended to expire after 30 minutes. Download pages use short-lived signed URLs and reject expired codes.
+Finished layouts uploaded for QR download use private storage and QR links expire after 30 minutes. Securely paired business devices also upload finished layouts to their private business gallery, including when QR downloads are disabled. Business layouts are retained for 7 days from upload; other QR uploads are retained for 24 hours. Individual camera captures are not included in the business gallery. Uploads require internet; failed uploads remain available only in local device storage and are not automatically retried. Download pages use short-lived signed URLs and reject expired codes.
 
 How We Use Information
 We use this information to provide downloads, show approved customer reviews, understand general usage, troubleshoot the service, and improve PhotoTags.
