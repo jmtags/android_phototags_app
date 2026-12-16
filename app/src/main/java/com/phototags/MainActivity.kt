@@ -786,6 +786,7 @@ class MainActivity : ComponentActivity() {
         val colorContrast: Int,
         val cameraSource: CameraSource,
         val cameraTimerSeconds: Int,
+        val boothMirrorMode: Boolean,
         val sessionRetakeRetryLimit: Int,
         val boothDecorPageEnabled: Boolean,
         val showMainReprintButton: Boolean,
@@ -1020,6 +1021,7 @@ class MainActivity : ComponentActivity() {
     private var colorBrightness = CanonBjRaster3TestJob.DEFAULT_COLOR_BRIGHTNESS
     private var colorVibrance = CanonBjRaster3TestJob.DEFAULT_COLOR_VIBRANCE
     private var colorContrast = CanonBjRaster3TestJob.DEFAULT_COLOR_CONTRAST
+    private var boothMirrorMode = false
     private var cameraSource = CameraSource.ANDROID_CAMERA
     private var cameraTimerSeconds = DEFAULT_CAMERA_TIMER_SECONDS
     private var sessionRetakeRetryLimit = DEFAULT_SESSION_RETAKE_RETRY_LIMIT
@@ -2637,6 +2639,7 @@ class MainActivity : ComponentActivity() {
         colorContrast = colorContrast,
         cameraSource = cameraSource,
         cameraTimerSeconds = cameraTimerSeconds,
+        boothMirrorMode = boothMirrorMode,
         sessionRetakeRetryLimit = sessionRetakeRetryLimit,
         boothDecorPageEnabled = boothDecorPageEnabled,
         showMainReprintButton = showMainReprintButton,
@@ -2709,6 +2712,7 @@ class MainActivity : ComponentActivity() {
         colorContrast = settings.colorContrast
         cameraSource = settings.cameraSource
         cameraTimerSeconds = settings.cameraTimerSeconds
+        boothMirrorMode = settings.boothMirrorMode
         sessionRetakeRetryLimit = settings.sessionRetakeRetryLimit.coerceIn(0, MAX_SESSION_RETAKE_RETRIES)
         boothDecorPageEnabled = settings.boothDecorPageEnabled
         showMainReprintButton = settings.showMainReprintButton
@@ -2914,6 +2918,7 @@ class MainActivity : ComponentActivity() {
         cameraSource = CameraSource.entries.firstOrNull {
             it.name == preferences.getString(PREF_CAMERA_SOURCE, null)
         } ?: cameraSource
+        boothMirrorMode = preferences.getBoolean(PREF_BOOTH_MIRROR_MODE, false)
         cameraTimerSeconds = preferences.getInt(PREF_CAMERA_TIMER, cameraTimerSeconds)
             .takeIf { it in CAMERA_TIMER_OPTIONS }
             ?: DEFAULT_CAMERA_TIMER_SECONDS
@@ -3051,6 +3056,7 @@ class MainActivity : ComponentActivity() {
             .putInt(PREF_VIBRANCE, colorVibrance)
             .putInt(PREF_CONTRAST, colorContrast)
             .putString(PREF_CAMERA_SOURCE, cameraSource.name)
+            .putBoolean(PREF_BOOTH_MIRROR_MODE, boothMirrorMode)
             .putInt(PREF_CAMERA_TIMER, cameraTimerSeconds)
             .putInt(PREF_SESSION_RETAKE_RETRY_LIMIT, sessionRetakeRetryLimit)
             .putBoolean(PREF_BOOTH_DECOR_PAGE_ENABLED, boothDecorPageEnabled)
@@ -4879,6 +4885,14 @@ class MainActivity : ComponentActivity() {
                 refreshAdminScreen()
             })
         }
+
+        column.addView(switchRow(
+            "Mirror mode",
+            "Mirror the camera preview and captured photos in Photobooth and Receiptbooth",
+            boothMirrorMode,
+        ) { enabled ->
+            boothMirrorMode = enabled
+        })
 
         column.addView(sectionHint("CAMERA TIMER"))
         CAMERA_TIMER_OPTIONS.forEach { seconds ->
@@ -11822,6 +11836,11 @@ class MainActivity : ComponentActivity() {
             null
         }
         val previewView: View = androidPreviewView ?: usbPreviewView ?: checkNotNull(canonPreviewView)
+        val mirrorBooth = boothMirrorMode && (kioskMode == KioskMode.PHOTOBOOTH || kioskMode == KioskMode.RECEIPTBOOTH)
+        if (mirrorBooth) {
+            // CameraX mirrors front-camera previews already; USB previews are mirrored by default.
+            if (canonPreviewView != null) canonPreviewView.scaleX = -1f
+        }
         val countdownView = TextView(this).apply {
             text = cameraTimerSeconds.toString()
             textSize = 72f
@@ -12794,6 +12813,10 @@ class MainActivity : ComponentActivity() {
                 } else {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 }
+                if (boothMirrorMode && (kioskMode == KioskMode.PHOTOBOOTH || kioskMode == KioskMode.RECEIPTBOOTH) &&
+                    selector == CameraSelector.DEFAULT_BACK_CAMERA) {
+                    previewView.scaleX = -1f
+                }
                 val preview = Preview.Builder().build().also {
                     it.surfaceProvider = previewView.surfaceProvider
                 }
@@ -12980,7 +13003,53 @@ class MainActivity : ComponentActivity() {
             indeterminateTintList = ColorStateList.valueOf(COLOR_ACCENT)
         }, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        receiveCapturedPhoto(uri, name)
+        if (boothMirrorMode && (kioskMode == KioskMode.PHOTOBOOTH || kioskMode == KioskMode.RECEIPTBOOTH)) {
+            Thread {
+                val result = runCatching { mirrorCapturedPhoto(file, uri) }
+                runOnUiThread {
+                    result.onSuccess { receiveCapturedPhoto(uri, name) }.onFailure { error ->
+                        file.delete()
+                        showStep(if (kioskMode == KioskMode.RECEIPTBOOTH) receiptboothReturnStep() else LANDING_STEP)
+                        showStatusMessage(error.message ?: "The photo could not be mirrored", true)
+                    }
+                }
+            }.start()
+        } else {
+            receiveCapturedPhoto(uri, name)
+        }
+    }
+
+    private fun mirrorCapturedPhoto(file: File, uri: Uri) {
+        val source = if (Build.VERSION.SDK_INT >= 28) {
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, _, _ ->
+                decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            }
+        } else {
+            val bitmap = BitmapFactory.decodeFile(file.absolutePath) ?: error("The photo could not be opened")
+            val exif = android.media.ExifInterface(file.absolutePath)
+            val orientation = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
+            val matrix = Matrix().apply {
+                when (orientation) {
+                    android.media.ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> setScale(-1f, 1f)
+                    android.media.ExifInterface.ORIENTATION_ROTATE_180 -> setRotate(180f)
+                    android.media.ExifInterface.ORIENTATION_FLIP_VERTICAL -> setScale(1f, -1f)
+                    android.media.ExifInterface.ORIENTATION_TRANSPOSE -> { setRotate(90f); postScale(-1f, 1f) }
+                    android.media.ExifInterface.ORIENTATION_ROTATE_90 -> setRotate(90f)
+                    android.media.ExifInterface.ORIENTATION_TRANSVERSE -> { setRotate(270f); postScale(-1f, 1f) }
+                    android.media.ExifInterface.ORIENTATION_ROTATE_270 -> setRotate(270f)
+                }
+            }
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true).also {
+                if (it !== bitmap) bitmap.recycle()
+            }
+        }
+        val mirrored = Bitmap.createBitmap(source, 0, 0, source.width, source.height, Matrix().apply { setScale(-1f, 1f) }, true)
+        try {
+            file.outputStream().use { check(mirrored.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        } finally {
+            if (mirrored !== source) mirrored.recycle()
+            source.recycle()
+        }
     }
 
     private fun closeCameraScreen(skipPaidCoinWarning: Boolean = false) {
@@ -19541,6 +19610,7 @@ class MainActivity : ComponentActivity() {
         const val PREF_VIBRANCE = "color_vibrance"
         const val PREF_CONTRAST = "color_contrast"
         const val PREF_CAMERA_SOURCE = "camera_source"
+        const val PREF_BOOTH_MIRROR_MODE = "booth_mirror_mode"
         const val PREF_CAMERA_TIMER = "camera_timer_seconds"
         const val PREF_SESSION_RETAKE_RETRY_LIMIT = "session_retake_retry_limit"
         const val PREF_BOOTH_DECOR_PAGE_ENABLED = "booth_decor_page_enabled"
