@@ -1022,6 +1022,7 @@ class MainActivity : ComponentActivity() {
     private var colorVibrance = CanonBjRaster3TestJob.DEFAULT_COLOR_VIBRANCE
     private var colorContrast = CanonBjRaster3TestJob.DEFAULT_COLOR_CONTRAST
     private var boothMirrorMode = false
+    private var receiptCameraMirrorMode = false
     private var cameraSource = CameraSource.ANDROID_CAMERA
     private var cameraTimerSeconds = DEFAULT_CAMERA_TIMER_SECONDS
     private var sessionRetakeRetryLimit = DEFAULT_SESSION_RETAKE_RETRY_LIMIT
@@ -11715,6 +11716,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startReceiptboothCameraSequence() {
+        receiptCameraMirrorMode = boothMirrorMode
         clearBoothPhotos()
         selectedImageUri = null
         selectedImageName = ""
@@ -11836,10 +11838,19 @@ class MainActivity : ComponentActivity() {
             null
         }
         val previewView: View = androidPreviewView ?: usbPreviewView ?: checkNotNull(canonPreviewView)
-        val mirrorBooth = boothMirrorMode && (kioskMode == KioskMode.PHOTOBOOTH || kioskMode == KioskMode.RECEIPTBOOTH)
-        if (mirrorBooth) {
-            // CameraX mirrors front-camera previews already; USB previews are mirrored by default.
-            if (canonPreviewView != null) canonPreviewView.scaleX = -1f
+        var androidFrontCamera = true
+        fun updateReceiptMirrorPreview() {
+            if (kioskMode != KioskMode.RECEIPTBOOTH) return
+            previewView.scaleX = if (androidPreviewView != null && androidFrontCamera) {
+                if (receiptCameraMirrorMode) 1f else -1f
+            } else {
+                if (receiptCameraMirrorMode) -1f else 1f
+            }
+        }
+        if (kioskMode == KioskMode.RECEIPTBOOTH) {
+            updateReceiptMirrorPreview()
+        } else if (boothMirrorMode && kioskMode == KioskMode.PHOTOBOOTH && canonPreviewView != null) {
+            canonPreviewView.scaleX = -1f
         }
         val countdownView = TextView(this).apply {
             text = cameraTimerSeconds.toString()
@@ -11881,6 +11892,39 @@ class MainActivity : ComponentActivity() {
                 ).apply {
                     leftMargin = dp(16)
                     bottomMargin = if (isLandscapeUi()) dp(16) else dp(112)
+                })
+            }
+            if (kioskMode == KioskMode.RECEIPTBOOTH) {
+                addView(ImageButton(this@MainActivity).apply {
+                    setImageResource(R.drawable.ic_receipt_mirror)
+                    scaleType = ImageView.ScaleType.CENTER_INSIDE
+                    setPadding(dp(12), dp(12), dp(12), dp(12))
+                    elevation = dp(6).toFloat()
+                    fun updateButton() {
+                        val enabled = receiptCameraMirrorMode
+                        imageTintList = ColorStateList.valueOf(if (enabled) Color.WHITE else COLOR_TEXT)
+                        background = RippleDrawable(
+                            ColorStateList.valueOf(if (enabled) COLOR_RIPPLE_LIGHT else COLOR_RIPPLE_DARK),
+                            roundedDrawable(if (enabled) COLOR_PRINT else Color.WHITE, 999,
+                                if (enabled) COLOR_PRINT else COLOR_BORDER),
+                            roundedDrawable(Color.WHITE, 999),
+                        )
+                        isSelected = enabled
+                        contentDescription = if (enabled) "Turn mirror mode off" else "Turn mirror mode on"
+                        tooltipText = contentDescription
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            stateDescription = if (enabled) "Mirror mode on" else "Mirror mode off"
+                        }
+                    }
+                    updateButton()
+                    setOnClickListener {
+                        receiptCameraMirrorMode = !receiptCameraMirrorMode
+                        updateReceiptMirrorPreview()
+                        updateButton()
+                    }
+                }, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.START).apply {
+                    leftMargin = dp(16)
+                    topMargin = dp(16)
                 })
             }
             if (isBoothCamera && !isLandscapeUi()) {
@@ -11948,7 +11992,10 @@ class MainActivity : ComponentActivity() {
         ))
         updateFooter()
         if (androidPreviewView != null) {
-            bindFrontCamera(androidPreviewView, countdownView)
+            bindFrontCamera(androidPreviewView, countdownView) { isFront ->
+                androidFrontCamera = isFront
+                updateReceiptMirrorPreview()
+            }
         } else if (usbPreviewView != null) {
             bindUsbCamera(usbPreviewView, countdownView)
         } else {
@@ -12800,7 +12847,7 @@ class MainActivity : ComponentActivity() {
             stickerBitmapCache[resourceId] = it
         }
 
-    private fun bindFrontCamera(previewView: PreviewView, countdownView: TextView) {
+    private fun bindFrontCamera(previewView: PreviewView, countdownView: TextView, onFacingSelected: (Boolean) -> Unit) {
         val providerFuture = ProcessCameraProvider.getInstance(this)
         providerFuture.addListener({
             if (screenState != ScreenState.CAMERA) return@addListener
@@ -12813,7 +12860,8 @@ class MainActivity : ComponentActivity() {
                 } else {
                     CameraSelector.DEFAULT_BACK_CAMERA
                 }
-                if (boothMirrorMode && (kioskMode == KioskMode.PHOTOBOOTH || kioskMode == KioskMode.RECEIPTBOOTH) &&
+                onFacingSelected(selector == CameraSelector.DEFAULT_FRONT_CAMERA)
+                if (boothMirrorMode && kioskMode == KioskMode.PHOTOBOOTH &&
                     selector == CameraSelector.DEFAULT_BACK_CAMERA) {
                     previewView.scaleX = -1f
                 }
@@ -13003,7 +13051,12 @@ class MainActivity : ComponentActivity() {
             indeterminateTintList = ColorStateList.valueOf(COLOR_ACCENT)
         }, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
         val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
-        if (boothMirrorMode && (kioskMode == KioskMode.PHOTOBOOTH || kioskMode == KioskMode.RECEIPTBOOTH)) {
+        val mirrorCapture = when (kioskMode) {
+            KioskMode.RECEIPTBOOTH -> receiptCameraMirrorMode
+            KioskMode.PHOTOBOOTH -> boothMirrorMode
+            else -> false
+        }
+        if (mirrorCapture) {
             Thread {
                 val result = runCatching { mirrorCapturedPhoto(file, uri) }
                 runOnUiThread {
