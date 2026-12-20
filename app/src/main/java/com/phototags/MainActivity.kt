@@ -859,6 +859,7 @@ class MainActivity : ComponentActivity() {
         val bluetoothPrinterAddress: String?,
         val bluetoothPrintQuality: BluetoothPrintQuality,
         val boothImageUris: List<Uri>,
+        val photoboothPhotoPlacements: List<ReceiptPhotoPlacement>,
         val selectedImageUri: Uri?,
         val boothTemplate: PhotoLayoutComposer.BoothTemplate,
         val customBoothTemplateBackgroundUri: String?,
@@ -990,6 +991,7 @@ class MainActivity : ComponentActivity() {
     private var receiptboothTemplate = ReceiptboothTemplate.ONE_SHOT
     private var receiptboothPrintCopies = 1
     private val receiptboothPhotoPlacements = mutableListOf<ReceiptPhotoPlacement>()
+    private val photoboothPhotoPlacements = MutableList(PHOTOBOOTH_PHOTO_COUNT) { ReceiptPhotoPlacement() }
     private var receiptboothMaxPrintCopies = MAX_REPRINT_COPIES
     private var receiptPrintBrightness = DEFAULT_RECEIPT_PRINT_BRIGHTNESS
     private var receiptPrintDarkness = DEFAULT_RECEIPT_PRINT_DARKNESS
@@ -8250,10 +8252,121 @@ class MainActivity : ComponentActivity() {
         KioskMode.LIVE_CAMERA -> buildLiveCameraModeScreen()
     }
 
+    private fun photoboothAdjustPhotosButton(returnStep: Int): View = Button(this).apply {
+        text = "Adjust photos"
+        styleSecondaryButton(this, COLOR_CAMERA)
+        setOnClickListener { showPhotoboothPhotoAdjustment(returnStep) }
+    }
+
+    private fun showPhotoboothPhotoAdjustment(returnStep: Int) {
+        if (boothPreviewBitmaps.size != PHOTOBOOTH_PHOTO_COUNT) return
+        photoboothAutoPrintTimer?.cancel()
+        photoboothAutoPrintTimer = null
+        val template = if (photoboothLockAdminTemplate) PhotoLayoutComposer.BoothTemplate.CUSTOM else boothTemplate
+        val custom = buildCustomBoothTemplate(PREVIEW_LAYOUT_DPI, template = template)
+        var selected = 0
+        var rendered: Bitmap? = null
+        var lastX = 0f
+        var lastY = 0f
+        var lastDistance = 0f
+        val preview = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            contentDescription = "Photo layout preview. Drag to move the selected photo and pinch to resize it."
+        }
+        fun render() {
+            val next = PhotoLayoutComposer.composePhotobooth(
+                boothPreviewBitmaps, paperSize, template, PREVIEW_LAYOUT_DPI, custom, printOrientation,
+                prepareForPrinter = false, photoPlacements = photoboothPhotoPlacements.toList(),
+            )
+            preview.setImageBitmap(next)
+            rendered?.recycle()
+            rendered = next
+        }
+        fun distance(event: MotionEvent): Float {
+            if (event.pointerCount < 2) return 0f
+            return kotlin.math.hypot(event.getX(1) - event.getX(0), event.getY(1) - event.getY(0))
+        }
+        preview.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = event.x
+                    lastY = event.y
+                    lastDistance = 0f
+                    view.parent.requestDisallowInterceptTouchEvent(true)
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> lastDistance = distance(event)
+                MotionEvent.ACTION_MOVE -> {
+                    val current = photoboothPhotoPlacements[selected]
+                    photoboothPhotoPlacements[selected] = if (event.pointerCount >= 2) {
+                        val nextDistance = distance(event)
+                        val zoom = if (lastDistance > 0f) current.zoom * nextDistance / lastDistance else current.zoom
+                        lastDistance = nextDistance
+                        current.copy(zoom = zoom.coerceIn(0.5f, 4f))
+                    } else {
+                        current.copy(
+                            offsetX = (current.offsetX + (event.x - lastX) / (view.width * 0.5f).coerceAtLeast(1f)).coerceIn(-2f, 2f),
+                            offsetY = (current.offsetY + (event.y - lastY) / (view.height * 0.5f).coerceAtLeast(1f)).coerceIn(-2f, 2f),
+                        )
+                    }
+                    lastX = event.x
+                    lastY = event.y
+                    render()
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    lastDistance = 0f
+                    val remaining = if (event.actionIndex == 0) 1 else 0
+                    lastX = event.getX(remaining)
+                    lastY = event.getY(remaining)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> view.parent.requestDisallowInterceptTouchEvent(false)
+            }
+            true
+        }
+        val selector = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        fun updateSelector() {
+            selector.removeAllViews()
+            repeat(PHOTOBOOTH_PHOTO_COUNT) { index ->
+                selector.addView(Button(this).apply {
+                    text = "${index + 1}"
+                    styleSecondaryButton(this, if (index == selected) COLOR_CAMERA else COLOR_MUTED)
+                    isSelected = index == selected
+                    contentDescription = "Select photo ${index + 1}${if (index == selected) ", selected" else ""}"
+                    setOnClickListener { selected = index; updateSelector() }
+                }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            }
+        }
+        updateSelector()
+        render()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(4), dp(16), dp(4))
+            addView(optionDescription("Select a photo, then drag to move it or pinch to resize it."))
+            addView(selector)
+            addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT,
+                (resources.displayMetrics.heightPixels * 0.48f).roundToInt()))
+            addView(Button(this@MainActivity).apply {
+                text = "Reset selected photo"
+                styleSecondaryButton(this, COLOR_MUTED)
+                setOnClickListener { photoboothPhotoPlacements[selected] = ReceiptPhotoPlacement(); render() }
+            })
+        }
+        AlertDialog.Builder(this).setTitle("Adjust photos").setView(content)
+            .setPositiveButton("Done", null).create().apply {
+                setOnDismissListener {
+                    preview.setImageDrawable(null)
+                    rendered?.recycle()
+                    custom?.background?.recycle()
+                    if (screenState == ScreenState.KIOSK && kioskMode == KioskMode.PHOTOBOOTH) showStep(returnStep)
+                }
+                show()
+            }
+    }
+
     private fun buildPhotoboothReviewScreen(): View {
         val column = screenColumn()
         val controls = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(photoboothAdjustPhotosButton(REVIEW_STEP))
         }
         val effectiveBoothTemplate = if (photoboothLockAdminTemplate) {
             PhotoLayoutComposer.BoothTemplate.CUSTOM
@@ -8299,6 +8412,7 @@ class MainActivity : ComponentActivity() {
                     customTemplate,
                     printOrientation,
                     prepareForPrinter = false,
+                    photoPlacements = photoboothPhotoPlacements.toList(),
                 )
             } finally {
                 customTemplate?.background?.recycle()
@@ -9186,6 +9300,7 @@ class MainActivity : ComponentActivity() {
                     customTemplate,
                     printOrientation,
                     prepareForPrinter = false,
+                    photoPlacements = photoboothPhotoPlacements.toList(),
                 )
             } finally {
                 customTemplate?.background?.recycle()
@@ -9214,6 +9329,7 @@ class MainActivity : ComponentActivity() {
         }
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            addView(photoboothAdjustPhotosButton(PHOTOBOOTH_SIGN_STEP))
             addView(signatureDecorTabs(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             })
@@ -13380,6 +13496,7 @@ class MainActivity : ComponentActivity() {
             bluetoothPrinterAddress = bluetoothPrinterAddress,
             bluetoothPrintQuality = bluetoothPrintQuality,
             boothImageUris = boothImageUris.toList(),
+            photoboothPhotoPlacements = photoboothPhotoPlacements.toList(),
             selectedImageUri = selectedImageUri,
             boothTemplate = if (kioskMode == KioskMode.PHOTOBOOTH && photoboothLockAdminTemplate) {
                 PhotoLayoutComposer.BoothTemplate.CUSTOM
@@ -15177,6 +15294,7 @@ class MainActivity : ComponentActivity() {
                         customTemplate,
                         request.printOrientation,
                         prepareForPrinter = false,
+                        photoPlacements = request.photoboothPhotoPlacements,
                     )
                     drawPhotoboothDecorations(decoratedPage, request.photoboothSignatureStrokes, request.photoboothStickers)
                     val downloadBitmap = decoratedPage.copy(Bitmap.Config.ARGB_8888, false)
@@ -16656,6 +16774,7 @@ class MainActivity : ComponentActivity() {
 
     private fun clearBoothPhotos() {
         receiptboothPhotoPlacements.clear()
+        photoboothPhotoPlacements.fill(ReceiptPhotoPlacement())
         boothImageUris.clear()
         boothPreviewBitmaps.forEach(Bitmap::recycle)
         boothPreviewBitmaps.clear()

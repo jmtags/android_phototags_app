@@ -109,6 +109,7 @@ object PhotoLayoutComposer {
         customTemplate: CustomBoothTemplate? = null,
         orientation: PrintOrientation = PrintOrientation.PORTRAIT,
         prepareForPrinter: Boolean = true,
+        photoPlacements: List<ReceiptPhotoPlacement> = emptyList(),
     ): Bitmap {
         require(images.size == PHOTOBOOTH_IMAGE_COUNT)
         val effectiveOrientation = if (imageTemplateFrames(template) != null) PrintOrientation.LANDSCAPE else orientation
@@ -129,7 +130,7 @@ object PhotoLayoutComposer {
                     val stripLeft = left + strip * (stripWidth + gap)
                     images.forEachIndexed { index, image ->
                         val cellTop = top + index * (cellHeight + gap)
-                        drawCenterCrop(canvas, image, Rect(stripLeft, cellTop, stripLeft + stripWidth, cellTop + cellHeight))
+                        drawCenterCrop(canvas, image, Rect(stripLeft, cellTop, stripLeft + stripWidth, cellTop + cellHeight), photoPlacement = photoPlacements.getOrElse(index) { ReceiptPhotoPlacement() })
                     }
                 }
             }
@@ -138,24 +139,24 @@ object PhotoLayoutComposer {
                 val cellHeight = (bottom - top - gap * 3) / 4
                 images.forEachIndexed { index, image ->
                     val cellTop = top + index * (cellHeight + gap)
-                    drawCenterCrop(canvas, image, Rect(left, cellTop, right, cellTop + cellHeight))
+                    drawCenterCrop(canvas, image, Rect(left, cellTop, right, cellTop + cellHeight), photoPlacement = photoPlacements.getOrElse(index) { ReceiptPhotoPlacement() })
                 }
             }
 
             BoothTemplate.SPOTLIGHT -> {
                 val topHeight = (bottom - top - gap) / 2
                 val halfWidth = (right - left - gap) / 2
-                drawCenterCrop(canvas, images[0], Rect(left, top, left + halfWidth, top + topHeight))
-                drawCenterCrop(canvas, images[1], Rect(left + halfWidth + gap, top, right, top + topHeight))
-                drawCenterCrop(canvas, images[2], Rect(left, top + topHeight + gap, left + halfWidth, bottom))
-                drawCenterCrop(canvas, images[3], Rect(left + halfWidth + gap, top + topHeight + gap, right, bottom))
+                drawCenterCrop(canvas, images[0], Rect(left, top, left + halfWidth, top + topHeight), photoPlacement = photoPlacements.getOrElse(0) { ReceiptPhotoPlacement() })
+                drawCenterCrop(canvas, images[1], Rect(left + halfWidth + gap, top, right, top + topHeight), photoPlacement = photoPlacements.getOrElse(1) { ReceiptPhotoPlacement() })
+                drawCenterCrop(canvas, images[2], Rect(left, top + topHeight + gap, left + halfWidth, bottom), photoPlacement = photoPlacements.getOrElse(2) { ReceiptPhotoPlacement() })
+                drawCenterCrop(canvas, images[3], Rect(left + halfWidth + gap, top + topHeight + gap, right, bottom), photoPlacement = photoPlacements.getOrElse(3) { ReceiptPhotoPlacement() })
             }
 
-            BoothTemplate.CANDY_POP -> drawCandyPop(canvas, images, left, top, right, bottom, gap)
+            BoothTemplate.CANDY_POP -> drawCandyPop(canvas, images, left, top, right, bottom, gap, photoPlacements)
 
-            BoothTemplate.SWEET_HEARTS -> drawSweetHearts(canvas, images, left, top, right, bottom, gap)
+            BoothTemplate.SWEET_HEARTS -> drawSweetHearts(canvas, images, left, top, right, bottom, gap, photoPlacements)
 
-            BoothTemplate.PARTY_BURST -> drawPartyBurst(canvas, images, left, top, right, bottom, gap)
+            BoothTemplate.PARTY_BURST -> drawPartyBurst(canvas, images, left, top, right, bottom, gap, photoPlacements)
 
             BoothTemplate.FLORAL_GARDEN_4R,
             BoothTemplate.BIRTHDAY_PARTY_4R,
@@ -180,9 +181,9 @@ object PhotoLayoutComposer {
             BoothTemplate.NEON_HALLOWEEN_4R,
             BoothTemplate.AUTUMN_PUMPKIN_4R,
             BoothTemplate.CANDY_CHRISTMAS_4R,
-            BoothTemplate.ELEGANT_HOLIDAY_4R -> drawImageTemplate(canvas, images, customTemplate, template)
+            BoothTemplate.ELEGANT_HOLIDAY_4R -> drawImageTemplate(canvas, images, customTemplate, template, photoPlacements)
 
-            BoothTemplate.CUSTOM -> drawCustomTemplate(canvas, images, customTemplate)
+            BoothTemplate.CUSTOM -> drawCustomTemplate(canvas, images, customTemplate, photoPlacements)
         }
         return if (prepareForPrinter) prepareForPrinter(page, paperSize, dpi, effectiveOrientation) else page
     }
@@ -530,19 +531,19 @@ object PhotoLayoutComposer {
         canvas.drawRect(destination, CUT_GUIDE_PAINT)
     }
 
-    private fun drawCandyPop(canvas: Canvas, images: List<Bitmap>, left: Int, top: Int, right: Int, bottom: Int, gap: Int) {
+    private fun drawCandyPop(canvas: Canvas, images: List<Bitmap>, left: Int, top: Int, right: Int, bottom: Int, gap: Int, placements: List<ReceiptPhotoPlacement>) {
         canvas.drawColor(Color.rgb(255, 244, 249))
         drawConfetti(canvas, Color.rgb(255, 107, 139), Color.rgb(44, 204, 211), Color.rgb(255, 205, 64))
         val photoWidth = (right - left - gap) / 2
         val photoHeight = (bottom - top - gap) / 2
-        drawPhotoCard(canvas, images[0], Rect(left, top, left + photoWidth, top + photoHeight), Color.WHITE, Color.rgb(255, 117, 171))
-        drawPhotoCard(canvas, images[1], Rect(left + photoWidth + gap, top, right, top + photoHeight), Color.WHITE, Color.rgb(44, 204, 211))
-        drawPhotoCard(canvas, images[2], Rect(left, top + photoHeight + gap, left + photoWidth, bottom), Color.WHITE, Color.rgb(255, 205, 64))
-        drawPhotoCard(canvas, images[3], Rect(left + photoWidth + gap, top + photoHeight + gap, right, bottom), Color.WHITE, Color.rgb(111, 107, 255))
+        drawPhotoCard(canvas, images[0], Rect(left, top, left + photoWidth, top + photoHeight), Color.WHITE, Color.rgb(255, 117, 171), photoPlacement = placements.getOrElse(0) { ReceiptPhotoPlacement() })
+        drawPhotoCard(canvas, images[1], Rect(left + photoWidth + gap, top, right, top + photoHeight), Color.WHITE, Color.rgb(44, 204, 211), photoPlacement = placements.getOrElse(1) { ReceiptPhotoPlacement() })
+        drawPhotoCard(canvas, images[2], Rect(left, top + photoHeight + gap, left + photoWidth, bottom), Color.WHITE, Color.rgb(255, 205, 64), photoPlacement = placements.getOrElse(2) { ReceiptPhotoPlacement() })
+        drawPhotoCard(canvas, images[3], Rect(left + photoWidth + gap, top + photoHeight + gap, right, bottom), Color.WHITE, Color.rgb(111, 107, 255), photoPlacement = placements.getOrElse(3) { ReceiptPhotoPlacement() })
         drawBubble(canvas, (left + right) / 2, (top + bottom) / 2, "CUTE", Color.rgb(255, 117, 171))
     }
 
-    private fun drawSweetHearts(canvas: Canvas, images: List<Bitmap>, left: Int, top: Int, right: Int, bottom: Int, gap: Int) {
+    private fun drawSweetHearts(canvas: Canvas, images: List<Bitmap>, left: Int, top: Int, right: Int, bottom: Int, gap: Int, placements: List<ReceiptPhotoPlacement>) {
         canvas.drawColor(Color.rgb(255, 239, 244))
         val cellHeight = (bottom - top - gap * 3) / 4
         images.forEachIndexed { index, image ->
@@ -554,6 +555,7 @@ object PhotoLayoutComposer {
                 Rect(left + inset, cellTop, right - inset, cellTop + cellHeight),
                 Color.WHITE,
                 Color.rgb(246, 92, 136),
+                photoPlacement = placements.getOrElse(index) { ReceiptPhotoPlacement() },
             )
         }
         drawHeart(canvas, left + gap * 2, top + gap * 2, gap * 2, Color.rgb(246, 92, 136))
@@ -561,7 +563,7 @@ object PhotoLayoutComposer {
         drawBubble(canvas, (left + right) / 2, bottom - gap * 2, "PHOTO LOVE", Color.rgb(246, 92, 136))
     }
 
-    private fun drawPartyBurst(canvas: Canvas, images: List<Bitmap>, left: Int, top: Int, right: Int, bottom: Int, gap: Int) {
+    private fun drawPartyBurst(canvas: Canvas, images: List<Bitmap>, left: Int, top: Int, right: Int, bottom: Int, gap: Int, placements: List<ReceiptPhotoPlacement>) {
         canvas.drawColor(Color.rgb(248, 252, 255))
         val corner = (right - left) / 4
         BURST_PAINT.color = Color.rgb(53, 104, 255)
@@ -572,13 +574,13 @@ object PhotoLayoutComposer {
         canvas.drawCircle((right - gap).toFloat(), (top + gap).toFloat(), (gap * 2).toFloat(), BURST_PAINT)
         val topHeight = (bottom - top - gap) / 2
         val halfWidth = (right - left - gap) / 2
-        drawPhotoCard(canvas, images[0], Rect(left, top, left + halfWidth, top + topHeight), Color.WHITE, Color.rgb(53, 104, 255))
-        drawPhotoCard(canvas, images[1], Rect(left + halfWidth + gap, top, right, top + topHeight), Color.WHITE, Color.rgb(240, 68, 120))
-        drawPhotoCard(canvas, images[2], Rect(left, top + topHeight + gap, left + halfWidth, bottom), Color.WHITE, Color.rgb(16, 167, 121))
-        drawPhotoCard(canvas, images[3], Rect(left + halfWidth + gap, top + topHeight + gap, right, bottom), Color.WHITE, Color.rgb(255, 205, 64))
+        drawPhotoCard(canvas, images[0], Rect(left, top, left + halfWidth, top + topHeight), Color.WHITE, Color.rgb(53, 104, 255), photoPlacement = placements.getOrElse(0) { ReceiptPhotoPlacement() })
+        drawPhotoCard(canvas, images[1], Rect(left + halfWidth + gap, top, right, top + topHeight), Color.WHITE, Color.rgb(240, 68, 120), photoPlacement = placements.getOrElse(1) { ReceiptPhotoPlacement() })
+        drawPhotoCard(canvas, images[2], Rect(left, top + topHeight + gap, left + halfWidth, bottom), Color.WHITE, Color.rgb(16, 167, 121), photoPlacement = placements.getOrElse(2) { ReceiptPhotoPlacement() })
+        drawPhotoCard(canvas, images[3], Rect(left + halfWidth + gap, top + topHeight + gap, right, bottom), Color.WHITE, Color.rgb(255, 205, 64), photoPlacement = placements.getOrElse(3) { ReceiptPhotoPlacement() })
     }
 
-    private fun drawCustomTemplate(canvas: Canvas, images: List<Bitmap>, customTemplate: CustomBoothTemplate?) {
+    private fun drawCustomTemplate(canvas: Canvas, images: List<Bitmap>, customTemplate: CustomBoothTemplate?, placements: List<ReceiptPhotoPlacement>) {
         val background = customTemplate?.background
         if (background == null || customTemplate.backgroundInFront) {
             canvas.drawColor(Color.rgb(248, 252, 255))
@@ -602,6 +604,7 @@ object PhotoLayoutComposer {
                 Color.WHITE,
                 Color.WHITE,
                 rotationDegrees = frame.rotationDegrees,
+                photoPlacement = placements.getOrElse(index) { ReceiptPhotoPlacement() },
             )
         }
         if (background != null && customTemplate.backgroundInFront) {
@@ -614,6 +617,7 @@ object PhotoLayoutComposer {
         images: List<Bitmap>,
         customTemplate: CustomBoothTemplate?,
         template: BoothTemplate,
+        placements: List<ReceiptPhotoPlacement>,
     ) {
         val background = customTemplate?.background
         if (background == null) {
@@ -632,7 +636,7 @@ object PhotoLayoutComposer {
                 ((frame.left + frame.width) * canvas.width).roundToInt(),
                 ((frame.top + frame.height) * canvas.height).roundToInt(),
             )
-            drawCenterCrop(canvas, images[index], destination, rotationDegrees = frame.rotationDegrees)
+            drawCenterCrop(canvas, images[index], destination, rotationDegrees = frame.rotationDegrees, photoPlacement = placements.getOrElse(index) { ReceiptPhotoPlacement() })
         }
     }
 
@@ -667,6 +671,7 @@ object PhotoLayoutComposer {
         fillColor: Int,
         strokeColor: Int,
         rotationDegrees: Float = 0f,
+        photoPlacement: ReceiptPhotoPlacement = ReceiptPhotoPlacement(),
     ) {
         val saved = canvas.save()
         if (rotationDegrees != 0f) {
@@ -683,6 +688,7 @@ object PhotoLayoutComposer {
             canvas,
             image,
             Rect(destination.left + inset, destination.top + inset, destination.right - inset, destination.bottom - inset),
+            photoPlacement = photoPlacement,
         )
         canvas.restoreToCount(saved)
     }
@@ -726,8 +732,19 @@ object PhotoLayoutComposer {
         destination: Rect,
         placement: ImagePlacement = ImagePlacement.default(),
         rotationDegrees: Float = 0f,
+        photoPlacement: ReceiptPhotoPlacement = ReceiptPhotoPlacement(),
     ) {
         if (destination.width() <= 0 || destination.height() <= 0 || image.width <= 0 || image.height <= 0) return
+        if (photoPlacement != ReceiptPhotoPlacement()) {
+            val bounds = ReceiptPhotoGeometry.bounds(image.width, image.height, destination.width().toFloat(), destination.height().toFloat(), photoPlacement)
+            val saved = canvas.save()
+            if (rotationDegrees != 0f) canvas.rotate(rotationDegrees, destination.exactCenterX(), destination.exactCenterY())
+            canvas.clipRect(destination)
+            canvas.drawBitmap(image, null, RectF(destination.left + bounds.left, destination.top + bounds.top,
+                destination.left + bounds.left + bounds.width, destination.top + bounds.top + bounds.height), IMAGE_PAINT)
+            canvas.restoreToCount(saved)
+            return
+        }
         val destinationRatio = destination.width().toFloat() / destination.height()
         val sourceRatio = image.width.toFloat() / image.height
         val baseWidth: Float
