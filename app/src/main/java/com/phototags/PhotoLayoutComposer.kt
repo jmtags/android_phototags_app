@@ -59,6 +59,60 @@ object PhotoLayoutComposer {
         val rotationDegrees: Float = 0f,
     )
 
+    data class BoothPhotoRegion(val photoIndex: Int, val bounds: RectF, val rotationDegrees: Float = 0f)
+
+    /** Photo hit areas in the same unrotated page coordinates used when drawing the layout. */
+    fun photoboothPhotoRegions(template: BoothTemplate, width: Int, height: Int, dpi: Int,
+                               customTemplate: CustomBoothTemplate? = null): List<BoothPhotoRegion> {
+        val margin = (dpi * 0.08f).roundToInt().coerceAtLeast(4)
+        val gap = (dpi * 0.06f).roundToInt().coerceAtLeast(3)
+        val left = margin; val top = margin; val right = width - margin; val bottom = height - margin
+        fun region(index: Int, rect: Rect, card: Boolean = false, rotation: Float = 0f): BoothPhotoRegion {
+            val inner = Rect(rect)
+            if (card) {
+                val inset = (rect.width().coerceAtMost(rect.height()) * 0.035f).roundToInt().coerceAtLeast(4)
+                inner.inset(inset, inset)
+            }
+            return BoothPhotoRegion(index, RectF(inner), rotation)
+        }
+        val imageFrames = imageTemplateFrames(template)
+        if (imageFrames != null || template == BoothTemplate.CUSTOM) {
+            val frames = customTemplate?.frames?.take(PHOTOBOOTH_IMAGE_COUNT)
+                ?.takeIf { it.size == PHOTOBOOTH_IMAGE_COUNT }
+                ?: imageFrames ?: CustomBoothTemplate.defaultFrames()
+            return frames.mapIndexed { index, frame ->
+                region(index, Rect((frame.left * width).roundToInt(), (frame.top * height).roundToInt(),
+                    ((frame.left + frame.width) * width).roundToInt(),
+                    ((frame.top + frame.height) * height).roundToInt()), template == BoothTemplate.CUSTOM, frame.rotationDegrees)
+            }
+        }
+        if (template == BoothTemplate.DOUBLE_STRIP) {
+            val stripWidth = (right - left - gap) / 2
+            val cellHeight = (bottom - top - gap * 3) / 4
+            return (0..1).flatMap { strip -> (0..3).map { index ->
+                val x = left + strip * (stripWidth + gap); val y = top + index * (cellHeight + gap)
+                region(index, Rect(x, y, x + stripWidth, y + cellHeight))
+            } }
+        }
+        if (template == BoothTemplate.STORY_ROWS || template == BoothTemplate.SWEET_HEARTS) {
+            val cellHeight = (bottom - top - gap * 3) / 4
+            val inset = if (template == BoothTemplate.SWEET_HEARTS) gap / 2 else 0
+            return (0..3).map { index ->
+                val y = top + index * (cellHeight + gap)
+                region(index, Rect(left + inset, y, right - inset, y + cellHeight), template == BoothTemplate.SWEET_HEARTS)
+            }
+        }
+        val halfWidth = (right - left - gap) / 2
+        val halfHeight = (bottom - top - gap) / 2
+        val card = template == BoothTemplate.CANDY_POP || template == BoothTemplate.PARTY_BURST
+        return listOf(
+            region(0, Rect(left, top, left + halfWidth, top + halfHeight), card),
+            region(1, Rect(left + halfWidth + gap, top, right, top + halfHeight), card),
+            region(2, Rect(left, top + halfHeight + gap, left + halfWidth, bottom), card),
+            region(3, Rect(left + halfWidth + gap, top + halfHeight + gap, right, bottom), card),
+        )
+    }
+
     data class BackgroundPlacement(
         val centerX: Float,
         val centerY: Float,

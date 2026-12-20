@@ -8420,6 +8420,9 @@ class MainActivity : ComponentActivity() {
         } else {
             null
         }
+        fun photoEditor(): View = PhotoboothSignatureView(this, layoutPreviewBitmap).apply {
+            enablePhotoboothPhotoAdjustment(effectiveBoothTemplate, previewOnly = true)
+        }
         if (isLandscapeUi()) {
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -8453,29 +8456,31 @@ class MainActivity : ComponentActivity() {
                 ))
             }
             root.addView(sidePanel, LinearLayout.LayoutParams(
-                if (photoboothLockAdminTemplate) LinearLayout.LayoutParams.MATCH_PARENT else 0,
+                0,
                 LinearLayout.LayoutParams.MATCH_PARENT,
-                if (photoboothLockAdminTemplate) 0f else 0.86f,
+                0.86f,
             ).apply {
-                if (!photoboothLockAdminTemplate) marginEnd = dp(20)
+                marginEnd = dp(20)
             })
-            if (!photoboothLockAdminTemplate) {
+            if (layoutPreviewBitmap != null) {
                 val previewStage = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     gravity = Gravity.CENTER
                     background = roundedDrawable(COLOR_SURFACE, 8, COLOR_BORDER)
                     setPadding(dp(16), dp(16), dp(16), dp(16))
-                    addView(previewPanel(layoutPreviewBitmap, dp(410)))
+                    addView(optionDescription("Drag a photo to move it; pinch to resize."))
+                    addView(photoEditor(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
                 }
                 root.addView(previewStage, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1.14f))
             }
             return root
         } else {
             column.addView(controls)
-            if (!photoboothLockAdminTemplate) {
+            if (layoutPreviewBitmap != null) {
                 column.addView(LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
-                    addView(previewPanel(layoutPreviewBitmap, dp(340)))
+                    addView(optionDescription("Drag a photo to move it; pinch to resize."))
+                    addView(photoEditor(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(340)))
                 })
             }
         }
@@ -9327,9 +9332,11 @@ class MainActivity : ComponentActivity() {
                 },
             )
         }
+        editor.enablePhotoboothPhotoAdjustment(effectiveBoothTemplate)
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(photoboothAdjustPhotosButton(PHOTOBOOTH_SIGN_STEP))
+            addView(optionDescription("In Cute Icons mode, drag a photo to move it or pinch to resize."))
             addView(signatureDecorTabs(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
                 bottomMargin = dp(10)
             })
@@ -17341,6 +17348,13 @@ class MainActivity : ComponentActivity() {
         var receiptPhotoFrames: List<RectF> = emptyList()
         var renderReceiptPhotos: ((List<ReceiptPhotoPlacement>) -> Bitmap)? = null
         var releaseReceiptPhotos: (() -> Unit)? = null
+        private var boothPhotoRegions: List<PhotoLayoutComposer.BoothPhotoRegion> = emptyList()
+        private var renderBoothPhotos: (() -> Bitmap)? = null
+        private var releaseBoothPhotos: (() -> Unit)? = null
+        private var boothPreviewOnly = false
+        private var activeBoothRegion = -1
+        private var boothPreviewDirty = false
+        private var lastBoothRender = 0L
         private var activePhotoIndex = -1
         private var photoPinchDistance = 0f
         private var photoPreviewDirty = false
@@ -17350,7 +17364,90 @@ class MainActivity : ComponentActivity() {
             renderReceiptPhotos = null
             releaseReceiptPhotos?.invoke()
             releaseReceiptPhotos = null
+            renderBoothPhotos = null
+            releaseBoothPhotos?.invoke()
+            releaseBoothPhotos = null
             super.onDetachedFromWindow()
+        }
+
+        fun enablePhotoboothPhotoAdjustment(template: PhotoLayoutComposer.BoothTemplate, previewOnly: Boolean = false) {
+            val bitmap = baseBitmap ?: return
+            if (boothPreviewBitmaps.size != PHOTOBOOTH_PHOTO_COUNT) return
+            val custom = buildCustomBoothTemplate(PREVIEW_LAYOUT_DPI, template = template)
+            boothPreviewOnly = previewOnly
+            boothPhotoRegions = PhotoLayoutComposer.photoboothPhotoRegions(template, bitmap.width, bitmap.height, PREVIEW_LAYOUT_DPI, custom)
+            renderBoothPhotos = {
+                PhotoLayoutComposer.composePhotobooth(boothPreviewBitmaps, paperSize, template, PREVIEW_LAYOUT_DPI,
+                    custom, printOrientation, prepareForPrinter = false, photoPlacements = photoboothPhotoPlacements.toList())
+            }
+            releaseBoothPhotos = { custom?.background?.recycle() }
+            contentDescription = "Photobooth layout. Drag a photo to move it or pinch to resize it."
+        }
+
+        private fun boothLocalPoint(region: PhotoLayoutComposer.BoothPhotoRegion, x: Float, y: Float): Pair<Float, Float> {
+            val bitmap = requireNotNull(baseBitmap)
+            val pageX = (x - imageRect.left) / imageRect.width() * bitmap.width
+            val pageY = (y - imageRect.top) / imageRect.height() * bitmap.height
+            val radians = Math.toRadians(region.rotationDegrees.toDouble())
+            val cos = kotlin.math.cos(radians).toFloat()
+            val sin = kotlin.math.sin(radians).toFloat()
+            val dx = pageX - region.bounds.centerX()
+            val dy = pageY - region.bounds.centerY()
+            return Pair(region.bounds.centerX() + dx * cos + dy * sin,
+                region.bounds.centerY() - dx * sin + dy * cos)
+        }
+
+        private fun handleBoothPhotoTouch(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                activeBoothRegion = boothPhotoRegions.indices.reversed().firstOrNull { index ->
+                    val region = boothPhotoRegions[index]
+                    val point = boothLocalPoint(region, event.x, event.y)
+                    region.bounds.contains(point.first, point.second)
+                } ?: -1
+                if (activeBoothRegion < 0) return false
+                photoboothAutoPrintTimer?.cancel()
+                photoboothAutoPrintTimer = null
+                lastTouchX = event.x; lastTouchY = event.y; photoPinchDistance = 0f
+                parent.requestDisallowInterceptTouchEvent(true)
+            }
+            if (activeBoothRegion < 0) return false
+            val region = boothPhotoRegions[activeBoothRegion]
+            val index = region.photoIndex
+            when (event.actionMasked) {
+                MotionEvent.ACTION_POINTER_DOWN -> photoPinchDistance = pointerDistance(event)
+                MotionEvent.ACTION_MOVE -> {
+                    val current = photoboothPhotoPlacements[index]
+                    val next = if (event.pointerCount >= 2) {
+                        val distance = pointerDistance(event)
+                        val zoom = if (photoPinchDistance > 0f) current.zoom * distance / photoPinchDistance else current.zoom
+                        photoPinchDistance = distance
+                        current.copy(zoom = zoom)
+                    } else {
+                        val previous = boothLocalPoint(region, lastTouchX, lastTouchY)
+                        val point = boothLocalPoint(region, event.x, event.y)
+                        current.copy(offsetX = current.offsetX + (point.first - previous.first) / region.bounds.width(),
+                            offsetY = current.offsetY + (point.second - previous.second) / region.bounds.height())
+                    }
+                    val photo = boothPreviewBitmaps[index]
+                    photoboothPhotoPlacements[index] = ReceiptPhotoGeometry.constrain(photo.width, photo.height,
+                        region.bounds.width(), region.bounds.height(), next)
+                    lastTouchX = event.x; lastTouchY = event.y
+                    boothPreviewDirty = true
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    photoPinchDistance = 0f
+                    val remaining = if (event.actionIndex == 0) 1 else 0
+                    lastTouchX = event.getX(remaining); lastTouchY = event.getY(remaining)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activeBoothRegion = -1
+                    photoPinchDistance = 0f
+                    parent.requestDisallowInterceptTouchEvent(false)
+                    if (currentStep == REVIEW_STEP) schedulePhotoboothAutoPrintIfNeeded()
+                }
+            }
+            invalidate()
+            return true
         }
 
         private fun photoFrameOnScreen(index: Int): RectF {
@@ -17472,6 +17569,17 @@ class MainActivity : ComponentActivity() {
                     lastPhotoRender = now
                 } else postInvalidateDelayed(70L)
             }
+            if (boothPreviewDirty) {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (activeBoothRegion < 0 || now - lastBoothRender >= 70L) {
+                    renderBoothPhotos?.let { render ->
+                        baseBitmap = render()
+                        layoutPreviewBitmap = baseBitmap
+                    }
+                    boothPreviewDirty = false
+                    lastBoothRender = now
+                } else postInvalidateDelayed(70L)
+            }
             val bitmap = baseBitmap
             if (bitmap == null || imageRect.isEmpty) return
             val monochromeLayer = monochromePreviewPaint?.let { canvas.saveLayer(imageRect, it) }
@@ -17497,6 +17605,12 @@ class MainActivity : ComponentActivity() {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             updateImageRect()
             if (imageRect.isEmpty) return true
+            if (renderBoothPhotos != null && (activeBoothRegion >= 0 ||
+                    ((boothPreviewOnly || decorMode == PhotoboothDecorMode.STICKERS) && event.actionMasked == MotionEvent.ACTION_DOWN &&
+                        (boothPreviewOnly || (hitTestSticker(event.x, event.y) < 0 && hitTestStickerDeleteButton(event.x, event.y) < 0))))) {
+                if (handleBoothPhotoTouch(event)) return true
+            }
+            if (boothPreviewOnly) return true
             // Existing stickers win hit testing. Otherwise photos can be moved immediately.
             // Signature mode keeps one-finger drawing available across the receipt.
             if (renderReceiptPhotos != null && (activePhotoIndex >= 0 ||
