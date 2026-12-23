@@ -820,6 +820,7 @@ class MainActivity : ComponentActivity() {
         val customTemplateStickers: List<PhotoboothSticker>,
         val receiptboothTemplate: ReceiptboothTemplate,
         val receiptboothLockAdminTemplate: Boolean,
+        val receiptTemplateSize: ReceiptTemplateSize,
         val receiptboothCustomBackgroundUri: String?,
         val receiptboothCustomBackgroundDesign: ReceiptboothDesignTemplate?,
         val receiptboothCustomFrames: List<PhotoLayoutComposer.PhotoFrame>,
@@ -840,6 +841,7 @@ class MainActivity : ComponentActivity() {
     )
 
     private data class ReceiptboothLayoutSnapshot(
+        val size: ReceiptTemplateSize,
         val backgroundUri: String?,
         val backgroundDesign: ReceiptboothDesignTemplate?,
         val frames: List<PhotoLayoutComposer.PhotoFrame>,
@@ -883,6 +885,7 @@ class MainActivity : ComponentActivity() {
         val photoboothStickers: List<PhotoboothSticker>,
         val receiptboothTemplate: ReceiptboothTemplate,
         val receiptboothPrintCopies: Int,
+        val receiptTemplateSize: ReceiptTemplateSize,
         val receiptboothPhotoPlacements: List<ReceiptPhotoPlacement>,
         val receiptboothUseAdminTemplate: Boolean,
         val receiptboothCustomBackgroundUri: String?,
@@ -996,6 +999,7 @@ class MainActivity : ComponentActivity() {
     private var receiptPrintBrightness = DEFAULT_RECEIPT_PRINT_BRIGHTNESS
     private var receiptPrintDarkness = DEFAULT_RECEIPT_PRINT_DARKNESS
     private var receiptboothLockAdminTemplate = false
+    private var receiptTemplateSize = ReceiptTemplateSize()
     private var receiptboothCustomBackgroundUri: String? = null
     private var receiptboothCustomBackgroundDesign: ReceiptboothDesignTemplate? = null
     private var receiptboothCustomFrames = defaultReceiptboothCustomFrames(1)
@@ -2676,6 +2680,7 @@ class MainActivity : ComponentActivity() {
         customTemplateStickers = customTemplateStickers.toList(),
         receiptboothTemplate = receiptboothTemplate,
         receiptboothLockAdminTemplate = receiptboothLockAdminTemplate,
+        receiptTemplateSize = receiptTemplateSize,
         receiptboothCustomBackgroundUri = receiptboothCustomBackgroundUri,
         receiptboothCustomBackgroundDesign = receiptboothCustomBackgroundDesign,
         receiptboothCustomFrames = receiptboothCustomFrames,
@@ -2753,6 +2758,7 @@ class MainActivity : ComponentActivity() {
         customTemplateStickers += settings.customTemplateStickers
         receiptboothTemplate = settings.receiptboothTemplate
         receiptboothLockAdminTemplate = settings.receiptboothLockAdminTemplate
+        receiptTemplateSize = settings.receiptTemplateSize.sanitized()
         receiptboothCustomBackgroundUri = settings.receiptboothCustomBackgroundUri
         receiptboothCustomBackgroundDesign = settings.receiptboothCustomBackgroundDesign
         receiptboothCustomFrames = settings.receiptboothCustomFrames
@@ -2988,6 +2994,8 @@ class MainActivity : ComponentActivity() {
             it.name == preferences.getString(PREF_RECEIPTBOOTH_TEMPLATE, null)
         } ?: receiptboothTemplate
         receiptboothLockAdminTemplate = preferences.getBoolean(PREF_RECEIPTBOOTH_LOCK_ADMIN_TEMPLATE, receiptboothLockAdminTemplate)
+        receiptTemplateSize = ReceiptTemplateSize(preferences.getInt(PREF_RECEIPT_TEMPLATE_WIDTH, 0),
+            preferences.getInt(PREF_RECEIPT_TEMPLATE_HEIGHT, 0)).sanitized()
         receiptboothCustomBackgroundUri = preferences.getString(PREF_RECEIPTBOOTH_CUSTOM_BACKGROUND, null)
         receiptboothCustomBackgroundDesign = ReceiptboothDesignTemplate.entries.firstOrNull {
             it.name == preferences.getString(PREF_RECEIPTBOOTH_CUSTOM_BACKGROUND_DESIGN, null)
@@ -3092,6 +3100,8 @@ class MainActivity : ComponentActivity() {
             .putString(PREF_CUSTOM_TEMPLATE_STICKERS, encodePhotoboothStickers(customTemplateStickers))
             .putString(PREF_RECEIPTBOOTH_TEMPLATE, receiptboothTemplate.name)
             .putBoolean(PREF_RECEIPTBOOTH_LOCK_ADMIN_TEMPLATE, receiptboothLockAdminTemplate)
+            .putInt(PREF_RECEIPT_TEMPLATE_WIDTH, receiptTemplateSize.paperWidthMm)
+            .putInt(PREF_RECEIPT_TEMPLATE_HEIGHT, receiptTemplateSize.imageHeightMm)
             .putString(PREF_RECEIPTBOOTH_CUSTOM_BACKGROUND, receiptboothCustomBackgroundUri)
             .putString(PREF_RECEIPTBOOTH_CUSTOM_BACKGROUND_DESIGN, receiptboothCustomBackgroundDesign?.name)
             .putString(PREF_RECEIPTBOOTH_CUSTOM_FRAMES, encodeCustomTemplateFrames(receiptboothCustomFrames))
@@ -6095,11 +6105,71 @@ class MainActivity : ComponentActivity() {
         })
     }
 
+    private fun showReceiptTemplateHeightDialog() {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            hint = "40–300 mm"
+            if (receiptTemplateSize.imageHeightMm != 0) setText(receiptTemplateSize.imageHeightMm.toString())
+            setSelectAllOnFocus(true)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Receipt image height (mm)")
+            .setMessage("The printer adds its normal feed before cutting. Use Automatic for the original template height.")
+            .setView(input)
+            .setPositiveButton("Set height", null)
+            .setNeutralButton("Automatic") { _, _ ->
+                if (receiptTemplateSize.imageHeightMm != 0) {
+                    rememberReceiptboothLayoutEdit()
+                    receiptTemplateSize = receiptTemplateSize.copy(imageHeightMm = 0)
+                    refreshAdminScreen()
+                }
+            }
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val height = input.text.toString().toIntOrNull()
+                if (height == null || height !in 40..300) {
+                    input.error = "Enter a height from 40 to 300 mm"
+                } else {
+                    if (receiptTemplateSize.imageHeightMm != height) {
+                        rememberReceiptboothLayoutEdit()
+                        receiptTemplateSize = receiptTemplateSize.copy(imageHeightMm = height)
+                        refreshAdminScreen()
+                    }
+                    dialog.dismiss()
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun buildAdminReceiptLayoutPanel(): View {
         val column = screenColumn()
         column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.RECEIPTBOOTH))
         column.addView(sectionHint("RECEIPTBOOTH ADMIN TEMPLATE"))
         column.addView(optionDescription("Design the receiptbooth template used when Lock to admin template is enabled. Drag frames to move or resize them; switch to Background to move the uploaded picture, stickers, and text."))
+        column.addView(sectionHint("RECEIPT SIZE"))
+        column.addView(optionDescription("Save the paper width and image height with this receipt template. Select the matching printer in Admin > Print. The printer feeds and cuts after the image; extra feed depends on the printer."))
+        column.addView(segmentedControl(
+            options = listOf(0, 58, 80),
+            selected = receiptTemplateSize.paperWidthMm,
+            label = { if (it == 0) "Printer default" else "${it} mm" },
+        ) { width ->
+            if (receiptTemplateSize.paperWidthMm != width) {
+                rememberReceiptboothLayoutEdit()
+                receiptTemplateSize = receiptTemplateSize.copy(paperWidthMm = width)
+                refreshAdminScreen()
+            }
+        })
+        column.addView(Button(this).apply {
+            text = if (receiptTemplateSize.imageHeightMm == 0) "Image height: automatic" else "Image height: ${receiptTemplateSize.imageHeightMm} mm"
+            styleSecondaryButton(this, COLOR_CAMERA)
+            setOnClickListener { showReceiptTemplateHeightDialog() }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+        if (activePrinter.isThermal() && !receiptTemplateSize.matchesPrinter(activePrinter.thermalPrintWidthDots())) {
+            column.addView(optionDescription("This template's paper width does not match the selected printer. Choose the matching printer before starting a session."))
+        }
         column.addView(switchRow(
             "Lock to admin template",
             "Customers will use this receipt layout instead of choosing one of the built-in receipt templates",
@@ -6249,9 +6319,9 @@ class MainActivity : ComponentActivity() {
             context = this,
             backgroundBitmap = editorBackground,
             sampleBitmaps = createTemplateSampleBitmaps().take(receiptboothCustomFrames.size),
-            pageAspectRatio = activePrinter.thermalPrintWidthDots().toFloat() /
-                receiptboothCustomCanvasHeight(activePrinter.thermalPrintWidthDots()),
-            receiptGuideTopOffset = receiptboothBodyTopOffset(activePrinter.thermalPrintWidthDots()),
+            pageAspectRatio = receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots()).toFloat() /
+                receiptboothCustomCanvasHeight(receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots())),
+            receiptGuideTopOffset = receiptboothBodyTopOffset(receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots())),
             showReceiptPrintGuide = receiptboothCustomBackgroundDesign == null,
         ).apply {
             setEditorState(
@@ -6781,6 +6851,8 @@ class MainActivity : ComponentActivity() {
             "stickers" to encodePhotoboothStickers(receiptboothCustomStickers),
             "textColor" to receiptboothCustomTextColor.toString(),
             "text" to encodeReceiptTemplateTextOverrides(receiptboothTemplateTextOverrides),
+            "paperWidthMm" to receiptTemplateSize.paperWidthMm.toString(),
+            "imageHeightMm" to receiptTemplateSize.imageHeightMm.toString(),
         )
 
     private fun applyThemeLayout(mode: SavedBoothTheme.Mode, layout: Map<String, String>) {
@@ -6799,6 +6871,8 @@ class MainActivity : ComponentActivity() {
             boothTemplate = PhotoLayoutComposer.BoothTemplate.entries.firstOrNull { it.name == layout["template"] }
                 ?: PhotoLayoutComposer.BoothTemplate.CUSTOM
         } else {
+            receiptTemplateSize = ReceiptTemplateSize(layout["paperWidthMm"]?.toIntOrNull() ?: 0,
+                layout["imageHeightMm"]?.toIntOrNull() ?: 0).sanitized()
             receiptboothCustomBackgroundUri = layout["background"]?.takeIf { it.isNotBlank() }
             receiptboothCustomBackgroundDesign = ReceiptboothDesignTemplate.entries.firstOrNull { it.name == layout["design"] }
             receiptboothCustomFrames = loadReceiptboothCustomFrames(layout["frames"])
@@ -6895,7 +6969,15 @@ class MainActivity : ComponentActivity() {
         val editing = savedBoothThemes.firstOrNull { it.mode == mode && it.id == editingThemeIds[mode] }
         if (editing != null) addView(action("Update ${editing.name}") { showSaveThemeDialog(mode, editing) })
         savedBoothThemes.filter { it.mode == mode }.forEach { theme ->
-            addView(checkboxRow(theme.label, if (theme.id == editing?.id) "Editing this template" else "Show in customer theme selection", theme.visible) { visible ->
+            val status = if (theme.id == editing?.id) "Editing this template" else "Show in customer theme selection"
+            val sizeDescription = if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) {
+                val size = ReceiptTemplateSize(theme.layout["paperWidthMm"]?.toIntOrNull() ?: 0,
+                    theme.layout["imageHeightMm"]?.toIntOrNull() ?: 0).sanitized()
+                val width = if (size.paperWidthMm == 0) "printer default" else "${size.paperWidthMm} mm paper"
+                val height = if (size.imageHeightMm == 0) "automatic height" else "${size.imageHeightMm} mm image height"
+                " · $width, $height"
+            } else ""
+            addView(checkboxRow(theme.label, status + sizeDescription, theme.visible) { visible ->
                 savedBoothThemes = SavedBoothThemes.upsert(savedBoothThemes, theme.copy(visible = visible))
                 refreshAdminScreen()
             })
@@ -7553,7 +7635,9 @@ class MainActivity : ComponentActivity() {
     private fun receiptboothCustomCanvasHeight(
         width: Int,
         design: ReceiptboothDesignTemplate? = receiptboothCustomBackgroundDesign,
-    ): Int = if (design != null) {
+        size: ReceiptTemplateSize = receiptTemplateSize,
+        printerWidthDots: Int = activePrinter.thermalPrintWidthDots(),
+    ): Int = size.imageHeightDots(width, printerWidthDots) ?: if (design != null) {
         (width * RECEIPT_DESIGN_HEIGHT.toFloat() / RECEIPT_DESIGN_WIDTH).roundToInt()
     } else {
         RECEIPTBOOTH_CANVAS_HEIGHT
@@ -7561,6 +7645,7 @@ class MainActivity : ComponentActivity() {
 
     private fun receiptboothLayoutSnapshot(): ReceiptboothLayoutSnapshot =
         ReceiptboothLayoutSnapshot(
+            size = receiptTemplateSize,
             backgroundUri = receiptboothCustomBackgroundUri,
             backgroundDesign = receiptboothCustomBackgroundDesign,
             frames = receiptboothCustomFrames.toList(),
@@ -7583,6 +7668,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun restoreReceiptboothLayout(snapshot: ReceiptboothLayoutSnapshot) {
+        receiptTemplateSize = snapshot.size
         receiptboothCustomBackgroundUri = snapshot.backgroundUri
         receiptboothCustomBackgroundDesign = snapshot.backgroundDesign
         receiptboothCustomFrames = snapshot.frames.ifEmpty { defaultReceiptboothCustomFrames(1) }
@@ -11827,8 +11913,16 @@ class MainActivity : ComponentActivity() {
     private fun receiptboothReturnStep(): Int =
         if (receiptboothLockAdminTemplate) LANDING_STEP else RECEIPT_TEMPLATE_STEP
 
+    private fun receiptTemplateMatchesPrinter(): Boolean {
+        if (!receiptboothUsesCustomTemplate() || !activePrinter.isThermal() ||
+            receiptTemplateSize.matchesPrinter(activePrinter.thermalPrintWidthDots())) return true
+        showStatusMessage("This template requires ${receiptTemplateSize.paperWidthMm} mm paper. Select a matching printer in Admin > Print.", true)
+        return false
+    }
+
     private fun startReceiptboothSession() {
         if (!ensureLicensedOrTrialAccess("start receiptbooth")) return
+        if (!receiptTemplateMatchesPrinter()) return
         // Keep the internal step for pricing/capture without rendering its selector.
         currentStep = RECEIPT_TEMPLATE_STEP
         if (shouldUsePaymentGate()) {
@@ -11839,6 +11933,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun startReceiptboothCameraSequence() {
+        if (!receiptTemplateMatchesPrinter()) return
         boothCameraMirrorMode = boothMirrorMode
         clearBoothPhotos()
         selectedImageUri = null
@@ -12384,11 +12479,13 @@ class MainActivity : ComponentActivity() {
         brandingName: String? = receiptboothBrandName(),
         includeDecorations: Boolean,
         printWidthDots: Int = activePrinter.thermalPrintWidthDots(),
+        templateSize: ReceiptTemplateSize = receiptTemplateSize,
+        templatePrinterWidthDots: Int = activePrinter.thermalPrintWidthDots(),
         strokes: List<PhotoboothSignatureStroke>,
         stickers: List<PhotoboothSticker>,
     ): Bitmap {
         val width = printWidthDots
-        val height = receiptboothCustomCanvasHeight(width, backgroundDesign)
+        val height = receiptboothCustomCanvasHeight(width, backgroundDesign, templateSize, templatePrinterWidthDots)
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG)
@@ -13489,6 +13586,7 @@ class MainActivity : ComponentActivity() {
     private fun printSelectedPhoto() {
         if (!sessionReadyForReview()) return
         if (!ensureLicensedOrTrialAccess("print photos")) return
+        if (kioskMode == KioskMode.RECEIPTBOOTH && !receiptTemplateMatchesPrinter()) return
         if (kioskMode == KioskMode.NEWSPAPER && activePrinter.isThermal()) {
             showStatusMessage("Choose an A4 printer in Admin > Print for Newspaper Booth", true)
             return
@@ -13531,6 +13629,7 @@ class MainActivity : ComponentActivity() {
             photoboothStickers = photoboothStickers.toList(),
             receiptboothTemplate = receiptboothTemplate,
             receiptboothPrintCopies = effectiveReceiptboothPrintCopies(),
+            receiptTemplateSize = receiptTemplateSize,
             receiptboothPhotoPlacements = receiptboothPhotoPlacements.toList(),
             receiptboothUseAdminTemplate = receiptboothUsesCustomTemplate(),
             receiptboothCustomBackgroundUri = receiptboothCustomBackgroundUri,
@@ -14110,6 +14209,8 @@ class MainActivity : ComponentActivity() {
                             printDarkness = request.receiptPrintDarkness,
                             includeDecorations = true,
                             printWidthDots = ANIMATED_GIF_RECEIPT_COMPOSE_WIDTH,
+                            templateSize = request.receiptTemplateSize,
+                            templatePrinterWidthDots = request.activePrinter.thermalPrintWidthDots(),
                             strokes = request.photoboothSignatureStrokes,
                             stickers = request.photoboothStickers,
                         )
@@ -15376,6 +15477,8 @@ class MainActivity : ComponentActivity() {
                         printDarkness = request.receiptPrintDarkness,
                         includeDecorations = true,
                         printWidthDots = request.activePrinter.thermalPrintWidthDots(),
+                        templateSize = request.receiptTemplateSize,
+                        templatePrinterWidthDots = request.activePrinter.thermalPrintWidthDots(),
                         strokes = request.photoboothSignatureStrokes,
                         stickers = request.photoboothStickers,
                     )
@@ -19928,6 +20031,8 @@ class MainActivity : ComponentActivity() {
         const val PREF_CUSTOM_TEMPLATE_STICKERS = "custom_template_stickers"
         const val PREF_RECEIPTBOOTH_TEMPLATE = "receiptbooth_template"
         const val PREF_RECEIPTBOOTH_LOCK_ADMIN_TEMPLATE = "receiptbooth_lock_admin_template"
+        const val PREF_RECEIPT_TEMPLATE_WIDTH = "receipt_template_paper_width_mm"
+        const val PREF_RECEIPT_TEMPLATE_HEIGHT = "receipt_template_image_height_mm"
         const val PREF_RECEIPTBOOTH_CUSTOM_BACKGROUND = "receiptbooth_custom_background"
         const val PREF_RECEIPTBOOTH_CUSTOM_BACKGROUND_DESIGN = "receiptbooth_custom_background_design"
         const val PREF_RECEIPTBOOTH_CUSTOM_FRAMES = "receiptbooth_custom_frames"
