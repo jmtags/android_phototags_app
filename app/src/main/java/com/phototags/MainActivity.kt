@@ -199,6 +199,10 @@ class MainActivity : ComponentActivity() {
         BACKGROUND("Background"),
     }
 
+    private enum class ReceiptEditorTool(val label: String) {
+        PHOTOS("Photos"), BACKGROUND("Background"), DECOR("Text & Icons"), PAPER("Paper & Print"), EVENTS("Events"),
+    }
+
     private enum class PhotoboothDecorMode {
         SIGNATURE,
         STICKERS,
@@ -1011,6 +1015,7 @@ class MainActivity : ComponentActivity() {
     private var selectedReceiptboothCustomFrame = 0
     private var selectedReceiptboothCustomStickerIndex = -1
     private var receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
+    private var receiptEditorTool = ReceiptEditorTool.PHOTOS
     private val receiptboothUndoStack = mutableListOf<ReceiptboothLayoutSnapshot>()
     private val receiptboothRedoStack = mutableListOf<ReceiptboothLayoutSnapshot>()
     private var receiptboothDesignTemplate = ReceiptboothDesignTemplate.SUPER_SNAP
@@ -6144,259 +6149,338 @@ class MainActivity : ComponentActivity() {
         dialog.show()
     }
 
-    private fun buildAdminReceiptLayoutPanel(): View {
-        val column = screenColumn()
-        column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.RECEIPTBOOTH))
-        column.addView(sectionHint("RECEIPTBOOTH ADMIN TEMPLATE"))
-        column.addView(optionDescription("Design the receiptbooth template used when Lock to admin template is enabled. Drag frames to move or resize them; switch to Background to move the uploaded picture, stickers, and text."))
-        column.addView(sectionHint("RECEIPT SIZE"))
-        column.addView(optionDescription("Save the paper width and image height with this receipt template. Select the matching printer in Admin > Print. The printer feeds and cuts after the image; extra feed depends on the printer."))
-        column.addView(segmentedControl(
-            options = listOf(0, 58, 80),
-            selected = receiptTemplateSize.paperWidthMm,
-            label = { if (it == 0) "Printer default" else "${it} mm" },
-        ) { width ->
-            if (receiptTemplateSize.paperWidthMm != width) {
-                rememberReceiptboothLayoutEdit()
-                receiptTemplateSize = receiptTemplateSize.copy(paperWidthMm = width)
-                refreshAdminScreen()
-            }
-        })
-        column.addView(Button(this).apply {
-            text = if (receiptTemplateSize.imageHeightMm == 0) "Image height: automatic" else "Image height: ${receiptTemplateSize.imageHeightMm} mm"
-            styleSecondaryButton(this, COLOR_CAMERA)
-            setOnClickListener { showReceiptTemplateHeightDialog() }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
-        if (activePrinter.isThermal() && !receiptTemplateSize.matchesPrinter(activePrinter.thermalPrintWidthDots())) {
-            column.addView(optionDescription("This template's paper width does not match the selected printer. Choose the matching printer before starting a session."))
-        }
-        column.addView(switchRow(
-            "Lock to admin template",
-            "Customers will use this receipt layout instead of choosing one of the built-in receipt templates",
-            receiptboothLockAdminTemplate,
-        ) { enabled ->
-            receiptboothLockAdminTemplate = enabled
-            refreshAdminScreen()
-        })
-        column.addView(sectionHint("PRINT COPIES"))
-        column.addView(optionDescription("Maximum number of receipt copies customers can choose per session."))
-        column.addView(segmentedControl(
-            options = (1..MAX_REPRINT_COPIES).toList(),
-            selected = receiptboothMaxPrintCopies,
-            label = { "$it" },
-        ) { maxCopies ->
-            receiptboothMaxPrintCopies = maxCopies
-            receiptboothPrintCopies = receiptboothPrintCopies.coerceIn(1, receiptboothMaxPrintCopies)
-            refreshAdminScreen()
-        })
-        column.addView(sectionHint("PRINT TONE"))
-        column.addView(optionDescription("Tune receipt photo output for dark or faint thermal printers. Applies to built-in receipt templates and the admin receipt template."))
-        column.addView(adjustmentControl(
-            label = "Receipt brightness",
-            min = MIN_RECEIPT_PRINT_BRIGHTNESS,
-            max = MAX_RECEIPT_PRINT_BRIGHTNESS,
-            value = receiptPrintBrightness,
-            onChange = { receiptPrintBrightness = it },
-        ))
-        column.addView(adjustmentControl(
-            label = "Receipt darkness",
-            min = MIN_RECEIPT_PRINT_DARKNESS,
-            max = MAX_RECEIPT_PRINT_DARKNESS,
-            value = receiptPrintDarkness,
-            onChange = { receiptPrintDarkness = it },
-        ))
-        column.addView(sectionHint("TEMPLATE BACKGROUND"))
-        column.addView(optionDescription("Start with one of the five customer receipt designs, or upload your own picture. The loaded photo frames remain movable and resizable."))
-        column.addView(Button(this).apply {
-            text = "Choose Built-in Template"
-            styleActionButton(this, COLOR_PRINT)
-            setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_gallery, 0, 0, 0)
-            compoundDrawablePadding = dp(8)
-            setOnClickListener { showExistingReceiptTemplateBackgroundDialog() }
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
-            bottomMargin = dp(10)
-        })
-        column.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(Button(this@MainActivity).apply {
-                text = "Upload Picture"
-                styleActionButton(this, COLOR_CAMERA)
-                setOnClickListener {
-                    receiptboothLockAdminTemplate = true
-                    receiptboothBackgroundLauncher.launch(arrayOf("image/*"))
-                }
-            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(6) })
-            addView(Button(this@MainActivity).apply {
-                text = "Remove"
-                styleSecondaryButton(this, COLOR_MUTED)
-                isEnabled = receiptboothCustomBackgroundUri != null || receiptboothCustomBackgroundDesign != null
-                setOnClickListener {
-                    rememberReceiptboothLayoutEdit()
-                    receiptboothCustomBackgroundUri = null
-                    receiptboothCustomBackgroundDesign = null
-                    refreshAdminScreen()
-                }
-            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
-        })
-        column.addView(TextView(this).apply {
-            text = receiptboothCustomBackgroundDesign?.let { "Using ${it.displayName}" }
-                ?: receiptboothCustomBackgroundUri?.let { displayName(Uri.parse(it)) }
-                ?: "No receipt background selected yet"
-            textSize = 13f
-            setTextColor(COLOR_MUTED)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(10), dp(8), dp(12))
-        })
-        column.addView(sectionHint("FRAMES"))
-        column.addView(segmentedControl(
-            options = (1..MAX_RECEIPTBOOTH_CUSTOM_FRAMES).toList(),
-            selected = receiptboothCustomFrames.size.coerceIn(1, MAX_RECEIPTBOOTH_CUSTOM_FRAMES),
-            label = { "$it" },
-        ) { count ->
-            receiptboothLockAdminTemplate = true
-            rememberReceiptboothLayoutEdit()
-            setReceiptboothCustomFrameCount(count)
-            refreshAdminScreen()
-        })
-        column.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(Button(this@MainActivity).apply {
-                text = "Reset Frames"
-                styleSecondaryButton(this, COLOR_ACCENT)
-                setOnClickListener {
-                    rememberReceiptboothLayoutEdit()
-                    receiptboothCustomFrames = receiptboothCustomBackgroundDesign?.let { design ->
-                        receiptboothDesignCustomFrames(design, receiptboothCustomFrames.size)
-                    } ?: defaultReceiptboothCustomFrames(receiptboothCustomFrames.size)
-                    selectedReceiptboothCustomFrame = 0
-                    refreshAdminScreen()
-                }
-            }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        })
-        column.addView(sectionHint("BACKGROUND LAYER"))
-        column.addView(segmentedControl(
-            options = if (receiptboothCustomBackgroundDesign != null) listOf(false) else listOf(false, true),
-            selected = receiptboothCustomBackgroundInFront && receiptboothCustomBackgroundDesign == null,
-            label = { inFront -> if (inFront) "In front" else "Behind photos" },
-        ) { inFront ->
-            rememberReceiptboothLayoutEdit()
-            receiptboothCustomBackgroundInFront = inFront && receiptboothCustomBackgroundDesign == null
-            refreshAdminScreen()
-        })
-        if (receiptboothCustomBackgroundDesign != null) {
-            column.addView(optionDescription("Built-in receipt artwork stays behind the editable photo frames."))
-        }
-        column.addView(sectionHint("EDIT TARGET"))
-        column.addView(segmentedControl(
-            options = if (receiptboothCustomBackgroundDesign != null) {
-                listOf(TemplateEditTarget.FRAMES)
-            } else {
-                TemplateEditTarget.entries
-            },
-            selected = if (receiptboothCustomBackgroundDesign != null) {
-                TemplateEditTarget.FRAMES
-            } else {
-                receiptboothTemplateEditTarget
-            },
-            label = { it.displayName },
-        ) { target ->
-            receiptboothTemplateEditTarget = target
-            refreshAdminScreen()
-        })
-        column.addView(segmentedControl(
-            options = receiptboothCustomFrames.indices.toList().ifEmpty { listOf(0) },
-            selected = selectedReceiptboothCustomFrame.coerceIn(0, receiptboothCustomFrames.lastIndex),
-            label = { "Frame ${it + 1}" },
-        ) { index ->
-            selectedReceiptboothCustomFrame = index
-            refreshAdminScreen()
-        })
-
-        val editorBackground = decodeReceiptboothCustomBackground()
-        val editorView = CustomTemplateEditorView(
-            context = this,
-            backgroundBitmap = editorBackground,
-            sampleBitmaps = createTemplateSampleBitmaps().take(receiptboothCustomFrames.size),
-            pageAspectRatio = receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots()).toFloat() /
-                receiptboothCustomCanvasHeight(receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots())),
-            receiptGuideTopOffset = receiptboothBodyTopOffset(receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots())),
-            showReceiptPrintGuide = receiptboothCustomBackgroundDesign == null,
-        ).apply {
-            setEditorState(
-                frames = receiptboothCustomFrames,
-                selectedFrame = selectedReceiptboothCustomFrame,
-                backgroundPlacement = if (receiptboothCustomBackgroundDesign != null) {
-                    PhotoLayoutComposer.BackgroundPlacement.default()
-                } else {
-                    receiptboothCustomBackgroundPlacement
-                },
-                backgroundInFront = receiptboothCustomBackgroundInFront && receiptboothCustomBackgroundDesign == null,
-                stickers = receiptboothCustomStickers,
-                selectedStickerIndex = selectedReceiptboothCustomStickerIndex,
-                editTarget = if (receiptboothCustomBackgroundDesign != null) {
-                    TemplateEditTarget.FRAMES
-                } else {
-                    receiptboothTemplateEditTarget
-                },
-                printOrientation = PhotoLayoutComposer.PrintOrientation.PORTRAIT,
-                onFrameSelected = { selectedReceiptboothCustomFrame = it },
-                onFramesChanged = {
-                    receiptboothLockAdminTemplate = true
-                    rememberReceiptboothLayoutEdit()
-                    receiptboothCustomFrames = it
-                },
-                onBackgroundChanged = {
-                    if (receiptboothCustomBackgroundDesign != null) return@setEditorState
-                    receiptboothLockAdminTemplate = true
-                    rememberReceiptboothLayoutEdit()
-                    receiptboothCustomBackgroundPlacement = it
-                },
-                onStickersChanged = { stickers, selectedIndex ->
-                    receiptboothLockAdminTemplate = true
-                    rememberReceiptboothLayoutEdit()
-                    receiptboothCustomStickers.clear()
-                    receiptboothCustomStickers += stickers
-                    selectedReceiptboothCustomStickerIndex = selectedIndex
-                },
-            )
-        }
-        column.addView(FrameLayout(this).apply {
-            addView(editorView, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT,
-            ))
+    private fun receiptEditorToolbar(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        ReceiptEditorTool.entries.chunked(3).forEach { row ->
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
-                addView(editorOverlayButton("Undo", "Undo receipt layout edit") {
-                    undoReceiptboothLayoutEdit()
-                }.apply {
-                    isEnabled = receiptboothUndoStack.isNotEmpty()
-                    alpha = if (isEnabled) 1f else 0.45f
-                }, LinearLayout.LayoutParams(dp(58), dp(40)).apply { marginEnd = dp(6) })
-                addView(editorOverlayButton("Redo", "Redo receipt layout edit") {
-                    redoReceiptboothLayoutEdit()
-                }.apply {
-                    isEnabled = receiptboothRedoStack.isNotEmpty()
-                    alpha = if (isEnabled) 1f else 0.45f
-                }, LinearLayout.LayoutParams(dp(58), dp(40)))
-            }, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END,
-            ).apply {
-                topMargin = dp(10)
-                marginEnd = dp(10)
+                row.forEach { tool ->
+                    addView(Button(this@MainActivity).apply {
+                        text = tool.label
+                        textSize = 12f
+                        isAllCaps = false
+                        if (tool == receiptEditorTool) styleActionButton(this, COLOR_CAMERA)
+                        else styleSecondaryButton(this, COLOR_MUTED)
+                        contentDescription = "${tool.label} tools${if (tool == receiptEditorTool) ", selected" else ""}"
+                        setOnClickListener {
+                            receiptEditorTool = tool
+                            when (tool) {
+                                ReceiptEditorTool.PHOTOS -> receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
+                                ReceiptEditorTool.BACKGROUND, ReceiptEditorTool.DECOR -> receiptboothTemplateEditTarget = TemplateEditTarget.BACKGROUND
+                                else -> Unit
+                            }
+                            adminScrollY = 0
+                            attachAdminScreen(restoreScroll = false)
+                            updateFooter()
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(4) })
+                }
+                repeat(3 - row.size) { addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(46), 1f)) }
             })
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(520)).apply {
-            topMargin = dp(12)
-            bottomMargin = dp(12)
-        })
-        receiptboothCustomBackgroundDesign?.let { design ->
-            column.addView(buildReceiptboothTemplateTextPanel(design))
         }
-        column.addView(buildReceiptboothAdminDecorPanel())
+    }
+
+    private fun openReceiptEditorPhotos() {
+        receiptEditorTool = ReceiptEditorTool.PHOTOS
+        receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
+        adminScrollY = 0
+        attachAdminScreen(restoreScroll = false)
+        updateFooter()
+    }
+
+    private fun buildAdminReceiptLayoutPanel(): View {
+        val column = screenColumn()
+        val selectedTheme = savedBoothThemes.firstOrNull {
+            it.mode == SavedBoothTheme.Mode.RECEIPTBOOTH && it.id == editingThemeIds[SavedBoothTheme.Mode.RECEIPTBOOTH]
+        }
+        column.addView(sectionHint("RECEIPT LAYOUT STUDIO"))
+        column.addView(optionDescription("${selectedTheme?.label ?: "Current layout"} · Select a tool, then edit the receipt preview. Save your event layout and Admin settings when finished."))
+        column.addView(Button(this).apply {
+            text = if (selectedTheme == null) "Save event layout" else "Update ${selectedTheme.name}"
+            styleActionButton(this, COLOR_PRINT)
+            isEnabled = !themeLibraryReadError
+            setOnClickListener { showSaveThemeDialog(SavedBoothTheme.Mode.RECEIPTBOOTH, selectedTheme) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(8) })
+        if (themeLibraryReadError) {
+            column.addView(optionDescription("Saved templates could not be loaded. The existing library has been kept on this device."))
+        }
+        column.addView(receiptEditorToolbar(), LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val canvasPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        canvasPanel.addView(optionDescription(when (receiptEditorTool) {
+            ReceiptEditorTool.PHOTOS -> "Tap a photo frame. Drag it to move, drag the corner to resize, or pinch with two fingers."
+            ReceiptEditorTool.BACKGROUND -> if (receiptboothCustomBackgroundDesign != null)
+                "Built-in artwork stays in place. Choose another design or upload an image."
+                else "Drag or pinch the background to position it. Choose its layer in Background tools."
+            ReceiptEditorTool.DECOR -> "Add text or an icon, then drag, pinch or rotate it on the receipt."
+            ReceiptEditorTool.PAPER -> "Set the receipt width and height; the preview updates to match."
+            ReceiptEditorTool.EVENTS -> "Create, edit and save layouts for each event."
+        }))
+        val showCanvas = receiptEditorTool != ReceiptEditorTool.EVENTS
+        if (showCanvas) {
+            val editorBackground = decodeReceiptboothCustomBackground()
+            val samples = createTemplateSampleBitmaps()
+            samples.drop(receiptboothCustomFrames.size).forEach { it.recycle() }
+            val editorView = CustomTemplateEditorView(
+                context = this,
+                backgroundBitmap = editorBackground,
+                sampleBitmaps = samples.take(receiptboothCustomFrames.size),
+                pageAspectRatio = receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots()).toFloat() /
+                    receiptboothCustomCanvasHeight(receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots())),
+                receiptGuideTopOffset = receiptboothBodyTopOffset(receiptTemplateSize.templateWidthDots(activePrinter.thermalPrintWidthDots())),
+                showReceiptPrintGuide = receiptboothCustomBackgroundDesign == null,
+                backgroundTransformEnabled = receiptboothCustomBackgroundDesign == null,
+            ).apply {
+                setEditorState(
+                    frames = receiptboothCustomFrames,
+                    selectedFrame = selectedReceiptboothCustomFrame,
+                    backgroundPlacement = if (receiptboothCustomBackgroundDesign != null) {
+                        PhotoLayoutComposer.BackgroundPlacement.default()
+                    } else {
+                        receiptboothCustomBackgroundPlacement
+                    },
+                    backgroundInFront = receiptboothCustomBackgroundInFront && receiptboothCustomBackgroundDesign == null,
+                    stickers = receiptboothCustomStickers,
+                    selectedStickerIndex = selectedReceiptboothCustomStickerIndex,
+                    editTarget = when (receiptEditorTool) {
+                        ReceiptEditorTool.PHOTOS -> TemplateEditTarget.FRAMES
+                        ReceiptEditorTool.BACKGROUND, ReceiptEditorTool.DECOR -> TemplateEditTarget.BACKGROUND
+                        else -> receiptboothTemplateEditTarget
+                    },
+                    printOrientation = PhotoLayoutComposer.PrintOrientation.PORTRAIT,
+                    onFrameSelected = { selectedReceiptboothCustomFrame = it },
+                    onFramesChanged = {
+                        receiptboothLockAdminTemplate = true
+                        rememberReceiptboothLayoutEdit()
+                        receiptboothCustomFrames = it
+                    },
+                    onBackgroundChanged = {
+                        if (receiptboothCustomBackgroundDesign != null) return@setEditorState
+                        receiptboothLockAdminTemplate = true
+                        rememberReceiptboothLayoutEdit()
+                        receiptboothCustomBackgroundPlacement = it
+                    },
+                    onStickersChanged = { stickers, selectedIndex ->
+                        receiptboothLockAdminTemplate = true
+                        rememberReceiptboothLayoutEdit()
+                        receiptboothCustomStickers.clear()
+                        receiptboothCustomStickers += stickers
+                        selectedReceiptboothCustomStickerIndex = selectedIndex
+                    },
+                )
+            }
+            canvasPanel.addView(FrameLayout(this).apply {
+                addView(editorView, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                ))
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(editorOverlayButton("Undo", "Undo receipt layout edit") {
+                        undoReceiptboothLayoutEdit()
+                    }.apply {
+                        isEnabled = receiptboothUndoStack.isNotEmpty()
+                        alpha = if (isEnabled) 1f else 0.45f
+                    }, LinearLayout.LayoutParams(dp(58), dp(40)).apply { marginEnd = dp(6) })
+                    addView(editorOverlayButton("Redo", "Redo receipt layout edit") {
+                        redoReceiptboothLayoutEdit()
+                    }.apply {
+                        isEnabled = receiptboothRedoStack.isNotEmpty()
+                        alpha = if (isEnabled) 1f else 0.45f
+                    }, LinearLayout.LayoutParams(dp(58), dp(40)))
+                }, FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT,
+                    Gravity.TOP or Gravity.END,
+                ).apply {
+                    topMargin = dp(10)
+                    marginEnd = dp(10)
+                })
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (isLandscapeUi()) 520 else 400)).apply {
+                topMargin = dp(12)
+                bottomMargin = dp(12)
+            })
+        }
+        val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        when (receiptEditorTool) {
+            ReceiptEditorTool.PHOTOS -> {
+                settings.addView(sectionHint("FRAMES"))
+                settings.addView(optionDescription("Choose how many photos to capture. Changing this number resets the frame arrangement."))
+                settings.addView(segmentedControl(
+                    options = (1..MAX_RECEIPTBOOTH_CUSTOM_FRAMES).toList(),
+                    selected = receiptboothCustomFrames.size.coerceIn(1, MAX_RECEIPTBOOTH_CUSTOM_FRAMES),
+                    label = { "$it" },
+                ) { count ->
+                    receiptboothLockAdminTemplate = true
+                    rememberReceiptboothLayoutEdit()
+                    setReceiptboothCustomFrameCount(count)
+                    refreshAdminScreen()
+                })
+                settings.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(Button(this@MainActivity).apply {
+                        text = "Reset Frames"
+                        styleSecondaryButton(this, COLOR_ACCENT)
+                        setOnClickListener {
+                            rememberReceiptboothLayoutEdit()
+                            receiptboothCustomFrames = receiptboothCustomBackgroundDesign?.let { design ->
+                                receiptboothDesignCustomFrames(design, receiptboothCustomFrames.size)
+                            } ?: defaultReceiptboothCustomFrames(receiptboothCustomFrames.size)
+                            selectedReceiptboothCustomFrame = 0
+                            refreshAdminScreen()
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(48), 1f))
+                })
+
+                settings.addView(segmentedControl(
+                    options = receiptboothCustomFrames.indices.toList().ifEmpty { listOf(0) },
+                    selected = selectedReceiptboothCustomFrame.coerceIn(0, receiptboothCustomFrames.lastIndex),
+                    label = { "Frame ${it + 1}" },
+                ) { index ->
+                    selectedReceiptboothCustomFrame = index
+                    refreshAdminScreen()
+                })
+            }
+            ReceiptEditorTool.BACKGROUND -> {
+                settings.addView(sectionHint("TEMPLATE BACKGROUND"))
+                settings.addView(optionDescription("Choose a built-in design or upload an image. Choosing a built-in design resets the photo frames; use Undo to restore them."))
+                settings.addView(Button(this).apply {
+                    text = "Choose Built-in Template"
+                    styleActionButton(this, COLOR_PRINT)
+                    setCompoundDrawablesWithIntrinsicBounds(android.R.drawable.ic_menu_gallery, 0, 0, 0)
+                    compoundDrawablePadding = dp(8)
+                    setOnClickListener { showExistingReceiptTemplateBackgroundDialog() }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)).apply {
+                    bottomMargin = dp(10)
+                })
+                settings.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    addView(Button(this@MainActivity).apply {
+                        text = "Upload Picture"
+                        styleActionButton(this, COLOR_CAMERA)
+                        setOnClickListener {
+                            receiptboothLockAdminTemplate = true
+                            receiptboothBackgroundLauncher.launch(arrayOf("image/*"))
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(6) })
+                    addView(Button(this@MainActivity).apply {
+                        text = "Remove"
+                        styleSecondaryButton(this, COLOR_MUTED)
+                        isEnabled = receiptboothCustomBackgroundUri != null || receiptboothCustomBackgroundDesign != null
+                        setOnClickListener {
+                            rememberReceiptboothLayoutEdit()
+                            receiptboothCustomBackgroundUri = null
+                            receiptboothCustomBackgroundDesign = null
+                            refreshAdminScreen()
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
+                })
+                settings.addView(TextView(this).apply {
+                    text = receiptboothCustomBackgroundDesign?.let { "Using ${it.displayName}" }
+                        ?: receiptboothCustomBackgroundUri?.let { displayName(Uri.parse(it)) }
+                        ?: "No receipt background selected yet"
+                    textSize = 13f
+                    setTextColor(COLOR_MUTED)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER
+                    setPadding(dp(8), dp(10), dp(8), dp(12))
+                })
+
+                settings.addView(sectionHint("BACKGROUND LAYER"))
+                settings.addView(segmentedControl(
+                    options = if (receiptboothCustomBackgroundDesign != null) listOf(false) else listOf(false, true),
+                    selected = receiptboothCustomBackgroundInFront && receiptboothCustomBackgroundDesign == null,
+                    label = { inFront -> if (inFront) "In front" else "Behind photos" },
+                ) { inFront ->
+                    rememberReceiptboothLayoutEdit()
+                    receiptboothCustomBackgroundInFront = inFront && receiptboothCustomBackgroundDesign == null
+                    refreshAdminScreen()
+                })
+                if (receiptboothCustomBackgroundDesign != null) {
+                    settings.addView(optionDescription("Built-in receipt artwork stays behind the editable photo frames."))
+                }
+            }
+            ReceiptEditorTool.DECOR -> {
+                receiptboothCustomBackgroundDesign?.let { design ->
+                    settings.addView(buildReceiptboothTemplateTextPanel(design))
+                }
+                settings.addView(buildReceiptboothAdminDecorPanel())
+            }
+            ReceiptEditorTool.PAPER -> {
+                settings.addView(sectionHint("RECEIPT SIZE"))
+                settings.addView(optionDescription("Save the paper width and image height with this receipt template. Select the matching printer in Admin > Print. The printer feeds and cuts after the image; extra feed depends on the printer."))
+                settings.addView(segmentedControl(
+                    options = listOf(0, 58, 80),
+                    selected = receiptTemplateSize.paperWidthMm,
+                    label = { if (it == 0) "Printer default" else "${it} mm" },
+                ) { width ->
+                    if (receiptTemplateSize.paperWidthMm != width) {
+                        rememberReceiptboothLayoutEdit()
+                        receiptTemplateSize = receiptTemplateSize.copy(paperWidthMm = width)
+                        refreshAdminScreen()
+                    }
+                })
+                settings.addView(Button(this).apply {
+                    text = if (receiptTemplateSize.imageHeightMm == 0) "Image height: automatic" else "Image height: ${receiptTemplateSize.imageHeightMm} mm"
+                    styleSecondaryButton(this, COLOR_CAMERA)
+                    setOnClickListener { showReceiptTemplateHeightDialog() }
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(52)))
+                if (activePrinter.isThermal() && !receiptTemplateSize.matchesPrinter(activePrinter.thermalPrintWidthDots())) {
+                    settings.addView(optionDescription("This template's paper width does not match the selected printer. Choose the matching printer before starting a session."))
+                }
+                settings.addView(switchRow(
+                    "Lock to admin template",
+                    "Customers will use this receipt layout instead of choosing one of the built-in receipt templates",
+                    receiptboothLockAdminTemplate,
+                ) { enabled ->
+                    receiptboothLockAdminTemplate = enabled
+                    refreshAdminScreen()
+                })
+                settings.addView(sectionHint("PRINT COPIES"))
+                settings.addView(optionDescription("Maximum number of receipt copies customers can choose per session."))
+                settings.addView(segmentedControl(
+                    options = (1..MAX_REPRINT_COPIES).toList(),
+                    selected = receiptboothMaxPrintCopies,
+                    label = { "$it" },
+                ) { maxCopies ->
+                    receiptboothMaxPrintCopies = maxCopies
+                    receiptboothPrintCopies = receiptboothPrintCopies.coerceIn(1, receiptboothMaxPrintCopies)
+                    refreshAdminScreen()
+                })
+                settings.addView(sectionHint("PRINT TONE"))
+                settings.addView(optionDescription("Tune receipt photo output for dark or faint thermal printers. Applies to built-in receipt templates and the admin receipt template."))
+                settings.addView(adjustmentControl(
+                    label = "Receipt brightness",
+                    min = MIN_RECEIPT_PRINT_BRIGHTNESS,
+                    max = MAX_RECEIPT_PRINT_BRIGHTNESS,
+                    value = receiptPrintBrightness,
+                    onChange = { receiptPrintBrightness = it },
+                ))
+                settings.addView(adjustmentControl(
+                    label = "Receipt darkness",
+                    min = MIN_RECEIPT_PRINT_DARKNESS,
+                    max = MAX_RECEIPT_PRINT_DARKNESS,
+                    value = receiptPrintDarkness,
+                    onChange = { receiptPrintDarkness = it },
+                ))
+            }
+            ReceiptEditorTool.EVENTS -> settings.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.RECEIPTBOOTH))
+        }
+
+        val workspace = LinearLayout(this).apply {
+            orientation = if (isLandscapeUi()) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            if (!showCanvas) {
+                addView(settings, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            } else if (isLandscapeUi()) {
+                addView(canvasPanel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = dp(16) })
+                addView(settings, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f))
+            } else {
+                addView(canvasPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(settings, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+        }
+        column.addView(workspace)
         return column
     }
 
@@ -6963,7 +7047,7 @@ class MainActivity : ComponentActivity() {
                 receiptboothUndoStack.clear()
                 receiptboothRedoStack.clear()
             }
-            refreshAdminScreen()
+            if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) openReceiptEditorPhotos() else refreshAdminScreen()
         })
         addView(action("Save as new template") { showSaveThemeDialog(mode, null) })
         val editing = savedBoothThemes.firstOrNull { it.mode == mode && it.id == editingThemeIds[mode] }
@@ -6996,7 +7080,7 @@ class MainActivity : ComponentActivity() {
                         receiptboothRedoStack.clear()
                     }
                     editingThemeIds[mode] = theme.id
-                    refreshAdminScreen()
+                    if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) openReceiptEditorPhotos() else refreshAdminScreen()
                 }, LinearLayout.LayoutParams(0, dp(48), 1f))
                 addView(action("Delete") {
                     AlertDialog.Builder(this@MainActivity).setTitle("Delete ${theme.name}?")
@@ -7013,6 +7097,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showSaveThemeDialog(mode: SavedBoothTheme.Mode, existing: SavedBoothTheme?) {
+        if (themeLibraryReadError) {
+            showStatusMessage("Saved templates could not be loaded; the existing library has been kept on this device.", true)
+            return
+        }
         val name = EditText(this).apply {
             hint = "Template name"
             setText(existing?.name.orEmpty())
@@ -18015,6 +18103,7 @@ class MainActivity : ComponentActivity() {
         private val receiptGuideTopOffset: Float = 0f,
         private val showReceiptPrintGuide: Boolean = false,
         private val frameRotationEnabled: Boolean = false,
+        private val backgroundTransformEnabled: Boolean = true,
     ) : View(context) {
         private var frames = PhotoLayoutComposer.CustomBoothTemplate.defaultFrames()
         private var selectedFrame = 0
@@ -18162,9 +18251,10 @@ class MainActivity : ComponentActivity() {
                                 notifyStickersChanged()
                                 DragMode.STICKER_MOVE
                             } else {
+                                val hadSelection = selectedStickerIndex >= 0
                                 selectedStickerIndex = -1
-                                notifyStickersChanged()
-                                DragMode.BACKGROUND_MOVE
+                                if (backgroundTransformEnabled || hadSelection) notifyStickersChanged()
+                                if (backgroundTransformEnabled) DragMode.BACKGROUND_MOVE else DragMode.NONE
                             }
                         }
                     } else {
@@ -18190,8 +18280,10 @@ class MainActivity : ComponentActivity() {
                             pinchStartSize = stickers[selectedStickerIndex].sizeFraction
                             pinchStartRotation = stickers[selectedStickerIndex].rotationDegrees
                             DragMode.STICKER_SCALE
-                        } else if (editTarget == TemplateEditTarget.BACKGROUND) {
+                        } else if (editTarget == TemplateEditTarget.BACKGROUND && backgroundTransformEnabled) {
                             DragMode.BACKGROUND_SCALE
+                        } else if (editTarget == TemplateEditTarget.BACKGROUND) {
+                            DragMode.NONE
                         } else {
                             pinchStartAngle = pointerAngle(event)
                             DragMode.FRAME_SCALE
