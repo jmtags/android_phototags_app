@@ -1019,8 +1019,8 @@ class MainActivity : ComponentActivity() {
     private var selectedReceiptboothCustomFrame = 0
     private var selectedReceiptboothCustomStickerIndex = -1
     private var receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
-    private var photoboothEditorTool = PhotoboothEditorTool.PHOTOS
-    private var receiptEditorTool = ReceiptEditorTool.PHOTOS
+    private var photoboothEditorTool = PhotoboothEditorTool.BACKGROUND
+    private var receiptEditorTool = ReceiptEditorTool.BACKGROUND
     private val receiptboothUndoStack = mutableListOf<ReceiptboothLayoutSnapshot>()
     private val receiptboothRedoStack = mutableListOf<ReceiptboothLayoutSnapshot>()
     private var receiptboothDesignTemplate = ReceiptboothDesignTemplate.SUPER_SNAP
@@ -5947,36 +5947,53 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
-    private fun photoboothEditorToolbar(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        PhotoboothEditorTool.entries.chunked(3).forEach { row ->
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                row.forEach { tool ->
-                    addView(Button(this@MainActivity).apply {
-                        text = tool.label
-                        textSize = 12f
-                        isAllCaps = false
-                        if (tool == photoboothEditorTool) styleActionButton(this, COLOR_CAMERA)
-                        else styleSecondaryButton(this, COLOR_MUTED)
-                        contentDescription = "${tool.label} tools${if (tool == photoboothEditorTool) ", selected" else ""}"
-                        setOnClickListener {
-                            photoboothEditorTool = tool
-                            when (tool) {
-                                PhotoboothEditorTool.PHOTOS -> templateEditTarget = TemplateEditTarget.FRAMES
-                                PhotoboothEditorTool.BACKGROUND, PhotoboothEditorTool.DECOR -> templateEditTarget = TemplateEditTarget.BACKGROUND
-                                else -> Unit
-                            }
-                            adminScrollY = 0
-                            attachAdminScreen(restoreScroll = false)
-                            updateFooter()
-                        }
-                    }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(4) })
-                }
-                repeat(3 - row.size) { addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(46), 1f)) }
-            })
+    // Wide, numbered choices stay readable on phones and work as shortcuts between steps.
+    private fun layoutEditorSteps(labels: List<String>, selected: Int, onSelect: (Int) -> Unit): View =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(optionDescription("Step ${selected + 1} of ${labels.size}  •  Choose a step below, or follow them in order."))
+            labels.indices.chunked(2).forEach { row ->
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    row.forEach { index ->
+                        addView(Button(this@MainActivity).apply {
+                            text = "${index + 1}. ${labels[index]}"
+                            if (index == selected) styleActionButton(this, COLOR_CAMERA)
+                            else styleSecondaryButton(this, COLOR_MUTED)
+                            textSize = 14f
+                            setPadding(dp(5), 0, dp(5), 0)
+                            maxLines = 1
+                            ellipsize = TextUtils.TruncateAt.END
+                            contentDescription = "Step ${index + 1}, ${labels[index]}${if (index == selected) ", selected" else ""}"
+                            setOnClickListener { onSelect(index) }
+                        }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(6); bottomMargin = dp(6) })
+                    }
+                    if (row.size == 1) addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(52), 1f))
+                })
+            }
         }
+
+    private val photoboothSteps = listOf(
+        PhotoboothEditorTool.BACKGROUND, PhotoboothEditorTool.PHOTOS, PhotoboothEditorTool.DECOR,
+        PhotoboothEditorTool.SETTINGS, PhotoboothEditorTool.EVENTS,
+    )
+
+    private fun selectPhotoboothStep(tool: PhotoboothEditorTool) {
+        photoboothEditorTool = tool
+        when (tool) {
+            PhotoboothEditorTool.PHOTOS -> templateEditTarget = TemplateEditTarget.FRAMES
+            PhotoboothEditorTool.BACKGROUND, PhotoboothEditorTool.DECOR -> templateEditTarget = TemplateEditTarget.BACKGROUND
+            else -> Unit
+        }
+        adminScrollY = 0
+        attachAdminScreen(restoreScroll = false)
+        updateFooter()
     }
+
+    private fun photoboothEditorToolbar(): View = layoutEditorSteps(
+        listOf("Background", "Photos", "Text & Icons", "Customer access", "Saved events"),
+        photoboothSteps.indexOf(photoboothEditorTool),
+    ) { selectPhotoboothStep(photoboothSteps[it]) }
 
     private fun openPhotoboothEditorPhotos() {
         photoboothEditorTool = PhotoboothEditorTool.PHOTOS
@@ -6194,36 +6211,27 @@ class MainActivity : ComponentActivity() {
         dialog.show()
     }
 
-    private fun receiptEditorToolbar(): View = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        ReceiptEditorTool.entries.chunked(3).forEach { row ->
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                row.forEach { tool ->
-                    addView(Button(this@MainActivity).apply {
-                        text = tool.label
-                        textSize = 12f
-                        isAllCaps = false
-                        if (tool == receiptEditorTool) styleActionButton(this, COLOR_CAMERA)
-                        else styleSecondaryButton(this, COLOR_MUTED)
-                        contentDescription = "${tool.label} tools${if (tool == receiptEditorTool) ", selected" else ""}"
-                        setOnClickListener {
-                            receiptEditorTool = tool
-                            when (tool) {
-                                ReceiptEditorTool.PHOTOS -> receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
-                                ReceiptEditorTool.BACKGROUND, ReceiptEditorTool.DECOR -> receiptboothTemplateEditTarget = TemplateEditTarget.BACKGROUND
-                                else -> Unit
-                            }
-                            adminScrollY = 0
-                            attachAdminScreen(restoreScroll = false)
-                            updateFooter()
-                        }
-                    }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(4) })
-                }
-                repeat(3 - row.size) { addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(46), 1f)) }
-            })
+    private val receiptSteps = listOf(
+        ReceiptEditorTool.BACKGROUND, ReceiptEditorTool.PHOTOS, ReceiptEditorTool.DECOR,
+        ReceiptEditorTool.PAPER, ReceiptEditorTool.EVENTS,
+    )
+
+    private fun selectReceiptStep(tool: ReceiptEditorTool) {
+        receiptEditorTool = tool
+        when (tool) {
+            ReceiptEditorTool.PHOTOS -> receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
+            ReceiptEditorTool.BACKGROUND, ReceiptEditorTool.DECOR -> receiptboothTemplateEditTarget = TemplateEditTarget.BACKGROUND
+            else -> Unit
         }
+        adminScrollY = 0
+        attachAdminScreen(restoreScroll = false)
+        updateFooter()
     }
+
+    private fun receiptEditorToolbar(): View = layoutEditorSteps(
+        listOf("Background", "Photos", "Text & Icons", "Paper & Print", "Saved events"),
+        receiptSteps.indexOf(receiptEditorTool),
+    ) { selectReceiptStep(receiptSteps[it]) }
 
     private fun openReceiptEditorPhotos() {
         receiptEditorTool = ReceiptEditorTool.PHOTOS
@@ -6239,9 +6247,9 @@ class MainActivity : ComponentActivity() {
             it.mode == SavedBoothTheme.Mode.RECEIPTBOOTH && it.id == editingThemeIds[SavedBoothTheme.Mode.RECEIPTBOOTH]
         }
         column.addView(sectionHint("RECEIPT LAYOUT STUDIO"))
-        column.addView(optionDescription("${selectedTheme?.label ?: "Current layout"} · Select a tool, then edit the receipt preview. Save your event layout and Admin settings when finished."))
+        column.addView(optionDescription("${selectedTheme?.label ?: "Current receipt layout"} · Start with a background, then follow the numbered steps. Save your layout and tap Save Settings when finished."))
         column.addView(Button(this).apply {
-            text = if (selectedTheme == null) "Save event layout" else "Update ${selectedTheme.name}"
+            text = if (selectedTheme == null) "Save this layout" else "Save changes to ${selectedTheme.name}"
             styleActionButton(this, COLOR_PRINT)
             isEnabled = !themeLibraryReadError
             setOnClickListener { showSaveThemeDialog(SavedBoothTheme.Mode.RECEIPTBOOTH, selectedTheme) }
@@ -6521,11 +6529,17 @@ class MainActivity : ComponentActivity() {
                 addView(canvasPanel, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.1f).apply { marginEnd = dp(16) })
                 addView(settings, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.9f))
             } else {
-                addView(canvasPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
                 addView(settings, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+                addView(canvasPanel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
         }
         column.addView(workspace)
+        val nextStep = receiptSteps.indexOf(receiptEditorTool) + 1
+        if (nextStep < receiptSteps.size) column.addView(Button(this).apply {
+            text = "Next: ${listOf("Background", "Photos", "Text & Icons", "Paper & Print", "Saved events")[nextStep]}  →"
+            styleActionButton(this, COLOR_PRINT)
+            setOnClickListener { selectReceiptStep(receiptSteps[nextStep]) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
         return column
     }
 
@@ -7093,8 +7107,8 @@ class MainActivity : ComponentActivity() {
                 receiptboothRedoStack.clear()
             }
             when (mode) {
-                SavedBoothTheme.Mode.RECEIPTBOOTH -> openReceiptEditorPhotos()
-                SavedBoothTheme.Mode.PHOTOBOOTH -> openPhotoboothEditorPhotos()
+                SavedBoothTheme.Mode.RECEIPTBOOTH -> selectReceiptStep(ReceiptEditorTool.BACKGROUND)
+                SavedBoothTheme.Mode.PHOTOBOOTH -> selectPhotoboothStep(PhotoboothEditorTool.BACKGROUND)
                 else -> refreshAdminScreen()
             }
         })
@@ -7315,9 +7329,9 @@ class MainActivity : ComponentActivity() {
             it.mode == SavedBoothTheme.Mode.PHOTOBOOTH && it.id == editingThemeIds[SavedBoothTheme.Mode.PHOTOBOOTH]
         }
         column.addView(sectionHint("PHOTOBOOTH LAYOUT STUDIO"))
-        column.addView(optionDescription("${selectedTheme?.label ?: "Current custom layout"} · Edit the custom layout below. Save the event layout and Admin settings when finished."))
+        column.addView(optionDescription("${selectedTheme?.label ?: "Current photo layout"} · Start with a background, then follow the numbered steps. Save your layout and tap Save Settings when finished."))
         column.addView(Button(this).apply {
-            text = if (selectedTheme == null) "Save event layout" else "Update ${selectedTheme.name}"
+            text = if (selectedTheme == null) "Save this layout" else "Save changes to ${selectedTheme.name}"
             styleActionButton(this, COLOR_PRINT)
             isEnabled = !themeLibraryReadError
             setOnClickListener { showSaveThemeDialog(SavedBoothTheme.Mode.PHOTOBOOTH, selectedTheme) }
@@ -7330,6 +7344,11 @@ class MainActivity : ComponentActivity() {
         }
         if (photoboothEditorTool == PhotoboothEditorTool.SETTINGS) {
             column.addView(buildPhotoboothCustomerSettings())
+            column.addView(Button(this).apply {
+                text = "Next: Saved events  →"
+                styleActionButton(this, COLOR_PRINT)
+                setOnClickListener { selectPhotoboothStep(PhotoboothEditorTool.EVENTS) }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
             return column
         }
         column.addView(optionDescription(when (photoboothEditorTool) {
@@ -7355,7 +7374,11 @@ class MainActivity : ComponentActivity() {
                 backgroundInFront = customTemplateBackgroundInFront,
                 stickers = customTemplateStickers,
                 selectedStickerIndex = selectedCustomTemplateStickerIndex,
-                editTarget = templateEditTarget,
+                editTarget = when (photoboothEditorTool) {
+                    PhotoboothEditorTool.PHOTOS -> TemplateEditTarget.FRAMES
+                    PhotoboothEditorTool.BACKGROUND, PhotoboothEditorTool.DECOR -> TemplateEditTarget.BACKGROUND
+                    else -> templateEditTarget
+                },
                 printOrientation = printOrientation,
                 onFrameSelected = { index ->
                     selectedCustomTemplateFrame = index
@@ -7420,15 +7443,12 @@ class MainActivity : ComponentActivity() {
         }
         rotationSeekBar = rotationSlider
         rotationValueView = rotationValue
-        column.addView(FrameLayout(this).apply {
+        val preview = FrameLayout(this).apply {
             addView(editorView, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ))
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (isLandscapeUi()) 520 else 400)).apply {
-            topMargin = dp(12)
-            bottomMargin = dp(10)
-        })
+        }
         val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         when (photoboothEditorTool) {
             PhotoboothEditorTool.PHOTOS -> {
@@ -7511,6 +7531,17 @@ class MainActivity : ComponentActivity() {
             else -> Unit
         }
         column.addView(settings)
+        column.addView(sectionHint("YOUR PREVIEW"))
+        column.addView(preview, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (isLandscapeUi()) 520 else 400)).apply {
+            topMargin = dp(12)
+            bottomMargin = dp(10)
+        })
+        val nextStep = photoboothSteps.indexOf(photoboothEditorTool) + 1
+        if (nextStep < photoboothSteps.size) column.addView(Button(this).apply {
+            text = "Next: ${listOf("Background", "Photos", "Text & Icons", "Customer access", "Saved events")[nextStep]}  →"
+            styleActionButton(this, COLOR_PRINT)
+            setOnClickListener { selectPhotoboothStep(photoboothSteps[nextStep]) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(54)))
         return column
     }
 
