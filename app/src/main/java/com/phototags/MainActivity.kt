@@ -199,6 +199,10 @@ class MainActivity : ComponentActivity() {
         BACKGROUND("Background"),
     }
 
+    private enum class PhotoboothEditorTool(val label: String) {
+        PHOTOS("Photos"), BACKGROUND("Background"), DECOR("Text & Icons"), SETTINGS("Customer Access"), EVENTS("Events"),
+    }
+
     private enum class ReceiptEditorTool(val label: String) {
         PHOTOS("Photos"), BACKGROUND("Background"), DECOR("Text & Icons"), PAPER("Paper & Print"), EVENTS("Events"),
     }
@@ -1015,6 +1019,7 @@ class MainActivity : ComponentActivity() {
     private var selectedReceiptboothCustomFrame = 0
     private var selectedReceiptboothCustomStickerIndex = -1
     private var receiptboothTemplateEditTarget = TemplateEditTarget.FRAMES
+    private var photoboothEditorTool = PhotoboothEditorTool.PHOTOS
     private var receiptEditorTool = ReceiptEditorTool.PHOTOS
     private val receiptboothUndoStack = mutableListOf<ReceiptboothLayoutSnapshot>()
     private val receiptboothRedoStack = mutableListOf<ReceiptboothLayoutSnapshot>()
@@ -5942,7 +5947,48 @@ class MainActivity : ComponentActivity() {
         return column
     }
 
-    private fun buildAdminLayoutPanel(): View {
+    private fun photoboothEditorToolbar(): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        PhotoboothEditorTool.entries.chunked(3).forEach { row ->
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                row.forEach { tool ->
+                    addView(Button(this@MainActivity).apply {
+                        text = tool.label
+                        textSize = 12f
+                        isAllCaps = false
+                        if (tool == photoboothEditorTool) styleActionButton(this, COLOR_CAMERA)
+                        else styleSecondaryButton(this, COLOR_MUTED)
+                        contentDescription = "${tool.label} tools${if (tool == photoboothEditorTool) ", selected" else ""}"
+                        setOnClickListener {
+                            photoboothEditorTool = tool
+                            when (tool) {
+                                PhotoboothEditorTool.PHOTOS -> templateEditTarget = TemplateEditTarget.FRAMES
+                                PhotoboothEditorTool.BACKGROUND, PhotoboothEditorTool.DECOR -> templateEditTarget = TemplateEditTarget.BACKGROUND
+                                else -> Unit
+                            }
+                            adminScrollY = 0
+                            attachAdminScreen(restoreScroll = false)
+                            updateFooter()
+                        }
+                    }, LinearLayout.LayoutParams(0, dp(46), 1f).apply { marginEnd = dp(4) })
+                }
+                repeat(3 - row.size) { addView(View(this@MainActivity), LinearLayout.LayoutParams(0, dp(46), 1f)) }
+            })
+        }
+    }
+
+    private fun openPhotoboothEditorPhotos() {
+        photoboothEditorTool = PhotoboothEditorTool.PHOTOS
+        templateEditTarget = TemplateEditTarget.FRAMES
+        adminScrollY = 0
+        attachAdminScreen(restoreScroll = false)
+        updateFooter()
+    }
+
+    private fun buildAdminLayoutPanel(): View = buildCustomTemplateAdminPanel()
+
+    private fun buildPhotoboothCustomerSettings(): View {
         val column = screenColumn()
         column.addView(collapsibleAdminSectionHeader(
             title = "PHOTOBOOTH TEMPLATE",
@@ -6009,7 +6055,6 @@ class MainActivity : ComponentActivity() {
             if (enabled) boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
             refreshAdminScreen()
         })
-        column.addView(buildCustomTemplateAdminPanel())
         return column
     }
 
@@ -7047,7 +7092,11 @@ class MainActivity : ComponentActivity() {
                 receiptboothUndoStack.clear()
                 receiptboothRedoStack.clear()
             }
-            if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) openReceiptEditorPhotos() else refreshAdminScreen()
+            when (mode) {
+                SavedBoothTheme.Mode.RECEIPTBOOTH -> openReceiptEditorPhotos()
+                SavedBoothTheme.Mode.PHOTOBOOTH -> openPhotoboothEditorPhotos()
+                else -> refreshAdminScreen()
+            }
         })
         addView(action("Save as new template") { showSaveThemeDialog(mode, null) })
         val editing = savedBoothThemes.firstOrNull { it.mode == mode && it.id == editingThemeIds[mode] }
@@ -7080,7 +7129,11 @@ class MainActivity : ComponentActivity() {
                         receiptboothRedoStack.clear()
                     }
                     editingThemeIds[mode] = theme.id
-                    if (mode == SavedBoothTheme.Mode.RECEIPTBOOTH) openReceiptEditorPhotos() else refreshAdminScreen()
+                    when (mode) {
+                        SavedBoothTheme.Mode.RECEIPTBOOTH -> openReceiptEditorPhotos()
+                        SavedBoothTheme.Mode.PHOTOBOOTH -> openPhotoboothEditorPhotos()
+                        else -> refreshAdminScreen()
+                    }
                 }, LinearLayout.LayoutParams(0, dp(48), 1f))
                 addView(action("Delete") {
                     AlertDialog.Builder(this@MainActivity).setTitle("Delete ${theme.name}?")
@@ -7257,77 +7310,34 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun buildCustomTemplateAdminPanel(): View {
-        val column = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(4), 0, dp(8))
+        val column = screenColumn()
+        val selectedTheme = savedBoothThemes.firstOrNull {
+            it.mode == SavedBoothTheme.Mode.PHOTOBOOTH && it.id == editingThemeIds[SavedBoothTheme.Mode.PHOTOBOOTH]
         }
-        column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.PHOTOBOOTH))
-        column.addView(optionDescription("Upload a background, position the four photo windows, and rotate each frame used by the Admin template."))
-        column.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            addView(Button(this@MainActivity).apply {
-                text = "Upload Background"
-                styleActionButton(this, COLOR_CAMERA)
-                setOnClickListener {
-                    boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
-                    customTemplateBackgroundTemplate = null
-                    customTemplateBackgroundLauncher.launch(arrayOf("image/*"))
-                }
-            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginEnd = dp(6) })
-            addView(Button(this@MainActivity).apply {
-                text = "Reset Frames"
-                styleSecondaryButton(this, COLOR_ACCENT)
-                setOnClickListener {
-                    boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
-                    customTemplateFrames = PhotoLayoutComposer.CustomBoothTemplate.defaultFrames()
-                    selectedCustomTemplateFrame = 0
-                    refreshAdminScreen()
-                }
-            }, LinearLayout.LayoutParams(0, dp(52), 1f).apply { marginStart = dp(6) })
-        })
-        column.addView(TextView(this).apply {
-            text = customTemplateBackgroundUri?.let { displayName(Uri.parse(it)) }
-                ?: customTemplateBackgroundTemplate?.let { "Using ${it.displayName}" }
-                ?: "No background uploaded yet"
-            textSize = 13f
-            setTextColor(COLOR_MUTED)
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            gravity = Gravity.CENTER
-            setPadding(dp(8), dp(10), dp(8), dp(12))
-        })
-        column.addView(sectionHint("CUSTOM FRAME ARRANGEMENT"))
-        column.addView(optionDescription("Drag frames to move or resize them. Use the rotation control or twist with two fingers to rotate the selected frame."))
-        column.addView(sectionHint("BACKGROUND LAYER"))
-        column.addView(segmentedControl(
-            options = listOf(false, true),
-            selected = customTemplateBackgroundInFront,
-            label = { inFront -> if (inFront) "In front" else "Behind photos" },
-        ) { inFront ->
-            boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
-            customTemplateBackgroundInFront = inFront
-            refreshAdminScreen()
-        })
-        column.addView(optionDescription("Use In front for transparent PNG/GIF overlays so photos remain visible through transparent areas."))
-        column.addView(sectionHint("EDIT TARGET"))
-        column.addView(segmentedControl(
-            options = TemplateEditTarget.entries,
-            selected = templateEditTarget,
-            label = { it.displayName },
-        ) { target ->
-            templateEditTarget = target
-            refreshAdminScreen()
-        })
-        column.addView(segmentedControl(
-            options = listOf(0, 1, 2, 3),
-            selected = selectedCustomTemplateFrame,
-            label = { "Frame ${it + 1}" },
-        ) { index ->
-            boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
-            selectedCustomTemplateFrame = index
-            refreshAdminScreen()
-        })
-
+        column.addView(sectionHint("PHOTOBOOTH LAYOUT STUDIO"))
+        column.addView(optionDescription("${selectedTheme?.label ?: "Current custom layout"} · Edit the custom layout below. Save the event layout and Admin settings when finished."))
+        column.addView(Button(this).apply {
+            text = if (selectedTheme == null) "Save event layout" else "Update ${selectedTheme.name}"
+            styleActionButton(this, COLOR_PRINT)
+            isEnabled = !themeLibraryReadError
+            setOnClickListener { showSaveThemeDialog(SavedBoothTheme.Mode.PHOTOBOOTH, selectedTheme) }
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(48)).apply { bottomMargin = dp(8) })
+        if (themeLibraryReadError) column.addView(optionDescription("Saved templates could not be loaded. The existing library has been kept on this device."))
+        column.addView(photoboothEditorToolbar())
+        if (photoboothEditorTool == PhotoboothEditorTool.EVENTS) {
+            column.addView(buildSavedThemeAdminPanel(SavedBoothTheme.Mode.PHOTOBOOTH))
+            return column
+        }
+        if (photoboothEditorTool == PhotoboothEditorTool.SETTINGS) {
+            column.addView(buildPhotoboothCustomerSettings())
+            return column
+        }
+        column.addView(optionDescription(when (photoboothEditorTool) {
+            PhotoboothEditorTool.PHOTOS -> "Tap a photo frame, then drag to move it, drag a corner to resize it, or twist with two fingers to rotate."
+            PhotoboothEditorTool.BACKGROUND -> "Drag or pinch the background to position it. Choose whether it sits behind or in front of the photos."
+            PhotoboothEditorTool.DECOR -> "Add text or icons, then drag, pinch or rotate them on the layout."
+            else -> ""
+        }))
         var rotationSeekBar: SeekBar? = null
         var rotationValueView: TextView? = null
         val editorBackground = decodeCustomTemplateBackground(PREVIEW_LAYOUT_DPI)
@@ -7410,48 +7420,97 @@ class MainActivity : ComponentActivity() {
         }
         rotationSeekBar = rotationSlider
         rotationValueView = rotationValue
-        column.addView(LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(8), 0, dp(4))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                addView(TextView(this@MainActivity).apply {
-                    text = "Frame rotation"
-                    textSize = 15f
-                    setTextColor(COLOR_TEXT)
-                    typeface = Typeface.DEFAULT_BOLD
-                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-                addView(rotationValue)
-            })
-            addView(rotationSlider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
-        })
         column.addView(FrameLayout(this).apply {
             addView(editorView, FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT,
             ))
-            addView(LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                addView(editorOverlayButton("▦", "Choose existing template background") {
-                    showExistingTemplateBackgroundDialog()
-                }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(6) })
-                addView(editorOverlayButton("✦", "Add background decoration") {
-                    showBackgroundDecorationsDialog()
-                }, LinearLayout.LayoutParams(dp(40), dp(40)))
-            }, FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                FrameLayout.LayoutParams.WRAP_CONTENT,
-                Gravity.TOP or Gravity.END,
-            ).apply {
-                topMargin = dp(10)
-                marginEnd = dp(10)
-            })
-        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(360)).apply {
+        }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(if (isLandscapeUi()) 520 else 400)).apply {
             topMargin = dp(12)
             bottomMargin = dp(10)
         })
-
+        val settings = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        when (photoboothEditorTool) {
+            PhotoboothEditorTool.PHOTOS -> {
+                settings.addView(sectionHint("PHOTO FRAMES"))
+                settings.addView(segmentedControl(
+                    options = listOf(0, 1, 2, 3),
+                    selected = selectedCustomTemplateFrame,
+                    label = { "Frame ${it + 1}" },
+                ) { index ->
+                    boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
+                    selectedCustomTemplateFrame = index
+                    refreshAdminScreen()
+                })
+                settings.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(0, dp(8), 0, dp(4))
+                    addView(LinearLayout(this@MainActivity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        addView(TextView(this@MainActivity).apply {
+                            text = "Frame rotation"
+                            textSize = 15f
+                            setTextColor(COLOR_TEXT)
+                            typeface = Typeface.DEFAULT_BOLD
+                        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                        addView(rotationValue)
+                    })
+                    addView(rotationSlider, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(46)))
+                })
+                settings.addView(Button(this).apply {
+                    text = "Reset frames"
+                    styleSecondaryButton(this, COLOR_ACCENT)
+                    setOnClickListener {
+                        boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
+                        customTemplateFrames = PhotoLayoutComposer.CustomBoothTemplate.defaultFrames()
+                        selectedCustomTemplateFrame = 0
+                        refreshAdminScreen()
+                    }
+                })
+            }
+            PhotoboothEditorTool.BACKGROUND -> {
+                settings.addView(sectionHint("BACKGROUND"))
+                settings.addView(optionDescription(customTemplateBackgroundUri?.let { displayName(Uri.parse(it)) }
+                    ?: customTemplateBackgroundTemplate?.let { "Using ${it.displayName}" }
+                    ?: "No background uploaded yet"))
+                settings.addView(Button(this).apply {
+                    text = "Upload background"
+                    styleActionButton(this, COLOR_CAMERA)
+                    setOnClickListener {
+                        boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
+                        customTemplateBackgroundTemplate = null
+                        customTemplateBackgroundLauncher.launch(arrayOf("image/*"))
+                    }
+                })
+                settings.addView(Button(this).apply {
+                    text = "Choose existing template"
+                    styleSecondaryButton(this, COLOR_ACCENT)
+                    setOnClickListener { showExistingTemplateBackgroundDialog() }
+                })
+                settings.addView(sectionHint("BACKGROUND LAYER"))
+                settings.addView(segmentedControl(
+                    options = listOf(false, true),
+                    selected = customTemplateBackgroundInFront,
+                    label = { if (it) "In front" else "Behind photos" },
+                ) { inFront ->
+                    boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
+                    customTemplateBackgroundInFront = inFront
+                    refreshAdminScreen()
+                })
+                settings.addView(optionDescription("Use In front for transparent PNG/GIF overlays so photos remain visible through transparent areas."))
+            }
+            PhotoboothEditorTool.DECOR -> {
+                settings.addView(sectionHint("TEXT AND ICONS"))
+                settings.addView(Button(this).apply {
+                    text = "Add or manage text and icons"
+                    styleActionButton(this, COLOR_CAMERA)
+                    setOnClickListener { showBackgroundDecorationsDialog() }
+                })
+            }
+            else -> Unit
+        }
+        column.addView(settings)
         return column
     }
 
