@@ -13,6 +13,7 @@ android {
         targetSdk = 35
         versionCode = 132
         versionName = "0.2.121"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a")
         }
@@ -46,4 +47,6 @@ dependencies {
     implementation("com.squareup:gifencoder:0.10.1")
     implementation("org.uvccamera:lib:0.0.13")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
 }

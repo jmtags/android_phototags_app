@@ -7518,7 +7518,7 @@ class MainActivity : ComponentActivity() {
                     customTemplateBackgroundInFront = inFront
                     refreshAdminScreen()
                 })
-                settings.addView(optionDescription("Use In front for transparent PNG/GIF overlays so photos remain visible through transparent areas."))
+                settings.addView(optionDescription("Built-in designs have transparent photo windows when placed in front. The windows move with the design; move the photos to fit. Uploaded overlays need transparent areas."))
             }
             PhotoboothEditorTool.DECOR -> {
                 settings.addView(sectionHint("TEXT AND ICONS"))
@@ -8319,7 +8319,8 @@ class MainActivity : ComponentActivity() {
                                 boothTemplate = PhotoLayoutComposer.BoothTemplate.CUSTOM
                                 customTemplateBackgroundUri = null
                                 customTemplateBackgroundTemplate = template
-                                customTemplateBackgroundInFront = false
+                                customTemplateBackgroundInFront = true
+                                customTemplateBackgroundPlacement = PhotoLayoutComposer.BackgroundPlacement.default()
                                 printOrientation = PhotoLayoutComposer.PrintOrientation.LANDSCAPE
                                 PhotoLayoutComposer.imageTemplateFrames(template)?.let { frames ->
                                     customTemplateFrames = frames
@@ -17211,7 +17212,7 @@ class MainActivity : ComponentActivity() {
         stickers: List<PhotoboothSticker> = customTemplateStickers,
         orientation: PhotoLayoutComposer.PrintOrientation = printOrientation,
     ): Bitmap? {
-        val source = decodeCustomTemplateBackground(dpi, uriValue, template, orientation)
+        val source = decodeCustomTemplateBackground(dpi, uriValue, template, orientation, inFront)
         if (source == null && stickers.isEmpty()) return null
         val (width, height) = photoboothPageSize(dpi, orientation)
         val page = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
@@ -17351,10 +17352,19 @@ class MainActivity : ComponentActivity() {
         uriValue: String? = customTemplateBackgroundUri,
         template: PhotoLayoutComposer.BoothTemplate? = customTemplateBackgroundTemplate,
         orientation: PhotoLayoutComposer.PrintOrientation = printOrientation,
+        inFront: Boolean = customTemplateBackgroundInFront,
     ): Bitmap? {
         val uri = uriValue?.let(Uri::parse)
         if (uri == null) {
-            return template?.let { decodeBundledBoothTemplate(it, dpi) }
+            val design = template ?: return null
+            val source = decodeBundledBoothTemplate(design, dpi) ?: return null
+            val frames = if (inFront) PhotoLayoutComposer.imageTemplateFrames(design) else null
+            if (frames == null) return source
+            return try {
+                BundledTemplateWindows.cutOut(source, frames)
+            } finally {
+                source.recycle()
+            }
         }
         val (width, height) = photoboothPageSize(dpi, orientation)
         return runCatching {
